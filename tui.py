@@ -286,6 +286,7 @@ class Sim:
             elif col not in frozen_cols and s.y >= ground_y - self.snow_depth[col] - 0.5:
                 # deposit on ground (not under a settled box)
                 self.snow_depth[col] = min(self.snow_depth[col] + 0.06, 4.0)
+                self._smooth_snow_at(self.snow_depth, frozen_cols, col)
                 self._reset_snowflake(s)
         elif s.y >= self.floor_y - 0.5:
             self._reset_snowflake(s)
@@ -306,6 +307,7 @@ class Sim:
                 for c in range(bx0, bx1):
                     if self.snow_depth[c] > 0:
                         self.snow_depth[c] = max(0.0, self.snow_depth[c] - dt * 0.5)
+                        self._smooth_snow_at(self.snow_depth, set(), c)
                         if random.random() < dt * 4:
                             self.particles.append(Particle.steam(
                                 c + random.uniform(0, 1), b.y - 0.5))
@@ -317,17 +319,30 @@ class Sim:
                             self.particles.append(Particle.steam(
                                 b.x + i + random.uniform(0, 1), b.y - 0.5))
 
-    @staticmethod
-    def _smooth_snow(snow_depth, iterations=1):
-        """Average each column with neighbors to smooth out pillar artifacts."""
-        for _ in range(iterations):
-            new_depth = list(snow_depth)
-            for i in range(1, len(snow_depth) - 1):
-                # Only smooth non-frozen columns (non-integer = still accumulating)
-                if snow_depth[i] != float(int(snow_depth[i])):
-                    avg = (snow_depth[i - 1] + snow_depth[i] + snow_depth[i + 1]) / 3.0
-                    new_depth[i] = avg
-            snow_depth[:] = new_depth
+    def _smooth_snow_at(self, snow_depth, frozen, col):
+        """Mass-conserving sandpile smoothing for a single updated column.
+
+        If the column is taller than the average of its neighbors by >= 1 unit,
+        move 1 unit to the lowest neighbor. Only called when a column is
+        updated (snowflake deposit or melt), not every frame.
+        """
+        if col in frozen or col < 1 or col >= len(snow_depth) - 1:
+            return
+        left = snow_depth[col - 1]
+        right = snow_depth[col + 1] if col + 1 not in frozen else snow_depth[col]
+        avg_neighbors = (left + right) / 2.0
+        if snow_depth[col] > avg_neighbors + 1.0:
+            # find the lowest neighbor that isn't frozen
+            targets = []
+            if col - 1 not in frozen:
+                targets.append((col - 1, left))
+            if col + 1 not in frozen and col + 1 < len(snow_depth):
+                if col + 1 not in frozen:
+                    targets.append((col + 1, right))
+            if targets:
+                lowest = min(targets, key=lambda t: t[1])[0]
+                snow_depth[col] -= 1.0
+                snow_depth[lowest] += 1.0
 
     @staticmethod
     def _settle_boxes(boxes):
@@ -345,7 +360,6 @@ class Sim:
         self._resolve_collisions()
         self._step_particles(dt)
         self._step_snowflakes(dt)
-        self._smooth_snow(self.snow_depth)
         self._melt_box_snow(dt)
         self._settle_boxes(self.boxes)
 
