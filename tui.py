@@ -163,11 +163,7 @@ class Sim:
         for _ in range(3):
             for b in self.boxes:
                 if b.y + BOX_H >= self.floor_y:
-                    # account for accumulated snow depth at this column
-                    col = int(b.x + BOX_W / 2)
-                    sd = self.snow_depth[col] if 0 <= col < len(self.snow_depth) else 0
-                    effective_floor = self.floor_y - sd
-                    b.y = effective_floor - BOX_H
+                    b.y = self.floor_y - BOX_H
                     if b.vy > 0:
                         if b.vy > 1.5:
                             b.wobble = max(b.wobble, min(1.0, b.vy / 9.0))
@@ -225,28 +221,32 @@ class Sim:
             s.y += s.vy * dt * 8
             s.sway_phase += dt * 1.5
             s.x += math.sin(s.sway_phase) * s.sway * dt * 3
-            if s.y >= self.floor_y - 0.5:
-                # deposit snow at this column
-                col = int(s.x)
-                if 0 <= col < len(self.snow_depth):
+            # land at the visual ground surface (account for ground_h)
+            col = int(s.x)
+            if 0 <= col < len(self.snow_depth):
+                gh = self.ground_h[col] if hasattr(self, 'ground_h') and col < len(self.ground_h) else 0
+                ground_y = self.floor_y + gh - 1
+                if s.y >= ground_y - 0.5:
                     self.snow_depth[col] = min(self.snow_depth[col] + 0.04, 4.0)
+                    s.y = -random.uniform(0, 3)
+                    s.x = random.uniform(0, self.play_w)
+                    s.ch = random.choice("·.,❄*")
+            elif s.y >= self.floor_y - 0.5:
                 s.y = -random.uniform(0, 3)
                 s.x = random.uniform(0, self.play_w)
                 s.ch = random.choice("·.,❄*")
 
-        # melt snow under hot microwaves
+        # melt snow under hot settled microwaves
         for b in self.boxes:
             if not b.settled:
                 continue
             bx0 = max(0, int(b.x))
             bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
-            # only melt if the box is near the ground (within snow depth range)
             by_bottom = b.y + BOX_H
-            if by_bottom >= self.floor_y - 4:
+            if by_bottom >= self.floor_y - 1:
                 for col in range(bx0, bx1):
                     if self.snow_depth[col] > 0:
                         self.snow_depth[col] = max(0.0, self.snow_depth[col] - dt * 0.5)
-                        # extra steam from melting
                         if random.random() < dt * 8:
                             self.particles.append(Particle(
                                 col + random.uniform(0, 1),
@@ -525,7 +525,7 @@ def render_grid(W, H, sim, state, t_now):
             put(bx + random.randint(1, 5), by - 1, random.choice("'.·"), "steam")
         # extra steam from snow on top of a hot microwave
         if hot and random.random() < 0.25:
-            put(bx + random.randint(2, BOX_W - 3), by, random.choice(" '~"), "steam")
+            put(bx + random.randint(2, int(BOX_W) - 3), by, random.choice(" '~"), "steam")
 
     # particles
     for p in sim.particles:
