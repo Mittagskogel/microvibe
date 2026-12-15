@@ -297,13 +297,37 @@ class Sim:
 
     def _melt_box_snow(self, dt):
         for b in self.boxes:
-            if b.settled and b.hot:
+            if not b.settled:
+                continue
+            bx0 = max(0, int(b.x))
+            bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
+            # melt ground snow under hot boxes
+            if b.hot:
+                for c in range(bx0, bx1):
+                    if self.snow_depth[c] > 0:
+                        self.snow_depth[c] = max(0.0, self.snow_depth[c] - dt * 0.5)
+                        if random.random() < dt * 4:
+                            self.particles.append(Particle.steam(
+                                c + random.uniform(0, 1), b.y - 0.5))
+                # melt snow on top of hot boxes
                 for i in range(len(b.snow_on_top)):
                     if b.snow_on_top[i] > 0:
                         b.snow_on_top[i] = max(0.0, b.snow_on_top[i] - dt * 0.5)
                         if random.random() < dt * 4:
                             self.particles.append(Particle.steam(
                                 b.x + i + random.uniform(0, 1), b.y - 0.5))
+
+    @staticmethod
+    def _smooth_snow(snow_depth, iterations=1):
+        """Average each column with neighbors to smooth out pillar artifacts."""
+        for _ in range(iterations):
+            new_depth = list(snow_depth)
+            for i in range(1, len(snow_depth) - 1):
+                # Only smooth non-frozen columns (non-integer = still accumulating)
+                if snow_depth[i] != float(int(snow_depth[i])):
+                    avg = (snow_depth[i - 1] + snow_depth[i] + snow_depth[i + 1]) / 3.0
+                    new_depth[i] = avg
+            snow_depth[:] = new_depth
 
     @staticmethod
     def _settle_boxes(boxes):
@@ -321,6 +345,7 @@ class Sim:
         self._resolve_collisions()
         self._step_particles(dt)
         self._step_snowflakes(dt)
+        self._smooth_snow(self.snow_depth)
         self._melt_box_snow(dt)
         self._settle_boxes(self.boxes)
 
