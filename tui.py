@@ -159,7 +159,7 @@ class Sim:
             self.stars.append((rng.randint(0, panel_x - 2), rng.randint(1, max(2, floor_y // 3)),
                                rng.choice("✦⋆+")))
         # snowflakes
-        target = max(15, min(50, (panel_x * floor_y) // 60))
+        target = max(22, min(75, (panel_x * floor_y) // 40))
         self.snowflakes = [Snowflake(W, H, floor_y) for _ in range(target)]
         # snow depth per column (float, accumulates slowly, melts near hot boxes)
         self.snow_depth = [0.0] * panel_x
@@ -285,7 +285,7 @@ class Sim:
                     self._reset_snowflake(s)
             elif col not in frozen_cols and s.y >= ground_y - self.snow_depth[col] - 0.5:
                 # deposit on ground (not under a settled box)
-                self.snow_depth[col] = min(self.snow_depth[col] + 0.04, 4.0)
+                self.snow_depth[col] = min(self.snow_depth[col] + 0.06, 4.0)
                 self._reset_snowflake(s)
         elif s.y >= self.floor_y - 0.5:
             self._reset_snowflake(s)
