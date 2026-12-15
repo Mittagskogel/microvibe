@@ -486,7 +486,8 @@ def _draw_hills(canvas, sim, floor_y, panel_x):
 
 
 def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
-               tree_color="tree", trunk_color="trunk", thick_trunk=False):
+               tree_color="tree", trunk_color="trunk", thick_trunk=False,
+               simple=False):
     """Draw a single pine tree rooted at base_y."""
     if has_trunk:
         for ty in range(trunk_h):
@@ -503,16 +504,20 @@ def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
         if yy < 2:
             break
         for dx in range(-w, w + 1):
-            idx = dx + w
             if level == th - 1 and dx == 0:
                 canvas.put(tx + dx, yy, "▲", tree_color)
             elif abs(dx) == w:
-                canvas.put(tx + dx, yy, "/" if dx < 0 else "\\", tree_color)
-            elif snow[level][idx]:
+                if simple:
+                    canvas.put(tx + dx, yy, "◢" if dx < 0 else "◣", tree_color)
+                else:
+                    canvas.put(tx + dx, yy, "/" if dx < 0 else "\\", tree_color)
+            elif simple:
+                canvas.put(tx + dx, yy, "▒", tree_color)
+            elif snow[level][dx + w]:
                 canvas.put(tx + dx, yy, "·", "tree_snow")
             else:
                 canvas.put(tx + dx, yy, "▒", tree_color)
-    if th > 0:
+    if th > 0 and not simple:
         canvas.put(tx, fol_bottom - th, "✧", "snow")
 
 
@@ -522,7 +527,7 @@ def _draw_trees(canvas, sim, floor_y):
     for tx, th, snow in sim.far_trees:
         base_y = far_profile[tx] if far_profile and tx < len(far_profile) else floor_y - 18
         _draw_tree(canvas, tx, th, 0, snow, base_y, has_trunk=False,
-                   tree_color="tree_far")
+                   tree_color="tree_far", simple=True)
 
     # Mid trees: current size, on mid hill (layer 1 = ▒), medium
     mid_profile = sim.hill_layers[1][0] if len(sim.hill_layers) > 1 else None
