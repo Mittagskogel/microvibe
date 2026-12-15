@@ -170,12 +170,11 @@ class Sim:
                     bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
                     sd = max(self.snow_depth[c] for c in range(bx0, bx1)) if bx1 > bx0 else 0
                     b.y = self.floor_y - sd - BOX_H
+                    # crush fractional snow to integer (no bounce on ground)
                     if b.vy > 0:
-                        if b.vy > 1.5:
-                            b.wobble = max(b.wobble, min(1.0, b.vy / 9.0))
-                        b.vy = -b.vy * 0.22
-                        if abs(b.vy) < 1.0:
-                            b.vy = 0.0
+                        for c in range(bx0, bx1):
+                            self.snow_depth[c] = float(int(self.snow_depth[c]))
+                        b.vy = 0.0
                     b.vx *= 0.90
                 if b.x < 1:
                     b.x = 1.0
