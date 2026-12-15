@@ -165,9 +165,10 @@ class Sim:
         for _ in range(3):
             for b in self.boxes:
                 if b.y + BOX_H >= self.floor_y:
-                    # land on accumulated snow
-                    col = int(b.x + BOX_W / 2)
-                    sd = self.snow_depth[col] if 0 <= col < len(self.snow_depth) else 0
+                    # land on accumulated snow (use max depth under the box)
+                    bx0 = max(0, int(b.x))
+                    bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
+                    sd = max(self.snow_depth[c] for c in range(bx0, bx1)) if bx1 > bx0 else 0
                     b.y = self.floor_y - sd - BOX_H
                     if b.vy > 0:
                         if b.vy > 1.5:
@@ -222,13 +223,15 @@ class Sim:
         self.particles = [p for p in self.particles if p.life > 0 and p.y < self.floor_y + 1]
 
         # snowflakes drift down with gentle sway
-        # Build occupied-column map for settled boxes
-        occupied = {}  # col -> box
+        # Build frozen-column set for settled boxes (snow stops depositing there)
+        frozen_cols = set()
+        box_tops = {}  # col -> (box, top_y) for snow-on-top landing
         for b in self.boxes:
             if b.settled:
                 for c in range(int(b.x), int(b.x + BOX_W)):
                     if 0 <= c < len(self.snow_depth):
-                        occupied[c] = b
+                        frozen_cols.add(c)
+                        box_tops[c] = (b, b.y)
 
         for s in self.snowflakes:
             s.y += s.vy * dt * 8
@@ -238,13 +241,11 @@ class Sim:
             if 0 <= col < len(self.snow_depth):
                 gh = self.ground_h[col] if hasattr(self, 'ground_h') and col < len(self.ground_h) else 0
                 ground_y = self.floor_y + gh - 1
-                box = occupied.get(col)
-                if box is not None:
-                    # snow lands on top of the box
-                    box_top = box.y
+                if col in box_tops:
+                    # snow lands on top of a settled box
+                    box, box_top = box_tops[col]
                     if s.y >= box_top - 0.5:
                         if box.hot:
-                            # hot box: melt → steam
                             if random.random() < 0.6:
                                 self.particles.append(Particle(
                                     col + random.uniform(0, 1),
@@ -253,13 +254,12 @@ class Sim:
                                 self.particles[-1].ch = random.choice("'·~")
                                 self.particles[-1].life = 0.6
                         else:
-                            # cold box: accumulate snow on top
                             box.snow_on_top = min(box.snow_on_top + 0.04, 3.0)
                         s.y = -random.uniform(0, 3)
                         s.x = random.uniform(0, self.play_w)
                         s.ch = random.choice("·.,❄*")
-                elif s.y >= ground_y - self.snow_depth[col] - 0.5:
-                    # deposit on ground (only if not under a settled box)
+                elif col not in frozen_cols and s.y >= ground_y - self.snow_depth[col] - 0.5:
+                    # deposit on ground (not under a settled box)
                     self.snow_depth[col] = min(self.snow_depth[col] + 0.04, 4.0)
                     s.y = -random.uniform(0, 3)
                     s.x = random.uniform(0, self.play_w)
@@ -427,20 +427,29 @@ def render_grid(W, H, sim, state, t_now):
         if 0 <= int(s.x) < panel_x and int(s.y) >= 0 and int(s.y) < floor_y:
             put(s.x, s.y, s.ch, "snow")
 
-    # hilly snowy ground + accumulated snow depth
+    # hilly snowy ground + accumulated snow depth (block elements)
+    # ▁▂▃▄▅▆▇█ = U+2581..U+2588, fractional fill per row
+    SNOW_BLOCKS = " ▁▂▃▄▅▆▇█"
     for x in range(panel_x):
         gh = sim.ground_h[x]
         gy = floor_y + gh - 1
         sd = sim.snow_depth[x] if x < len(sim.snow_depth) else 0
         # snow surface rises with accumulated depth
-        sy = gy - int(sd)
+        full_rows = int(sd)
+        frac = sd - full_rows
+        sy = gy - full_rows
         if 0 <= sy < H - 1:
-            put(x, sy, "▔", "snow")
-            # show depth layers
-            for dy in range(1, int(sd) + 1):
+            # top row: fractional block
+            frac_idx = int(frac * 8) if frac > 0.01 else 0
+            if frac_idx > 0:
+                put(x, sy, SNOW_BLOCKS[frac_idx], "snow")
+            else:
+                put(x, sy, "▁", "snow")
+            # full rows below
+            for dy in range(1, full_rows + 1):
                 yy = sy + dy
                 if yy <= gy and yy < H - 1:
-                    put(x, yy, "▒" if dy < int(sd) else "░", "snow_fill")
+                    put(x, yy, "█" if dy < full_rows else "▇", "snow")
     # floor line under the outlet panel
     for x in range(panel_x, W):
         put(x, floor_y, "═", "floor")
@@ -549,12 +558,20 @@ def render_grid(W, H, sim, state, t_now):
             s = line.format(plate=plate)
             for k, ch in enumerate(s):
                 put(bx + k, by + r, ch, color)
-        # snow accumulated on top of cold settled boxes
-        if b.settled and b.snow_on_top > 0.5:
-            snow_rows = int(b.snow_on_top)
-            for sr in range(snow_rows):
+        # snow accumulated on top of cold settled boxes (block elements)
+        if b.settled and b.snow_on_top > 0.2:
+            full_rows = int(b.snow_on_top)
+            frac = b.snow_on_top - full_rows
+            frac_idx = int(frac * 8) if frac > 0.01 else 0
+            for sr in range(full_rows + (1 if frac_idx > 0 else 0)):
                 for k in range(int(BOX_W)):
-                    put(bx + k, by - 1 - sr, "▒" if sr < snow_rows - 1 else "▔", "snow")
+                    if sr == 0 and frac_idx > 0:
+                        ch = SNOW_BLOCKS[frac_idx]
+                    elif sr < full_rows:
+                        ch = "█"
+                    else:
+                        ch = "▇"
+                    put(bx + k, by - 1 - sr, ch, "snow")
         # steam: normal when hot, extra when snow is melting underneath
         kw = state.get(b.group, {}).get("kw_marginal", 0)
         if kw > 0.8 and random.random() < 0.35:
