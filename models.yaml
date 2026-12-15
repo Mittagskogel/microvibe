@@ -1,0 +1,92 @@
+# Power-estimation constants for the Microwave Farm.
+#
+# Hardware below is user-provided (2026-12-14):
+#   riken          GB200 NVL4 (4 GPUs/node), PUE ~2.0
+#                  https://github.com/RIKEN-RCCS/AI-for-Science-Supercomputer
+#   cscs_inference GH200 (4 GPUs/node), PUE ~1.2
+#                  https://docs.cscs.ch/services/inference/api/
+#   swissai        Blackwell only — specs unknown, GB200-class guess, PUE guessed
+#
+# ⚠ Remaining placeholders: model parameter counts (params_b/active_b), the
+# exact GPU TDP/bandwidth caps (assumed from the GPU type), swissai details,
+# and per-GPU utilization (mfu_*). Refine as data lands.
+#
+# Methodology (see README.md):
+#   decode  tok/s/GPU = 8 * mem_bw_gbs * mfu_mem / (active_b * bits_per_weight)
+#   prefill tok/s/GPU = peak_flops * mfu_compute / (2 * params)
+#   a cache-read token costs `cache_discount` of a decoded token
+#   GPU-equivalent utilization u = GPU-seconds consumed / wall-clock seconds
+#   wall power = GPU power * PUE
+#   marginal kW = u * gpu_tdp_w * pue / 1000
+#   reserved kW = ceil(u) * gpu_tdp_w * pue / 1000  -> microwaves = ceil(kW)
+
+cache_discount: 0.15    # energy of a cache-read token vs a decoded token
+idle_timeout_s: 90      # an open agent idle longer than this unplugs
+activity_window_s: 20   # sliding window for the instantaneous load
+
+providers:
+  swissai:
+    label: SwissAI/RCP (Blackwell, specs unknown — GB200 guess)
+    gpu_tdp_w: 1200          # ASSUMED (B200 liquid-cooled)
+    gpu_mem_bw_gbs: 8000     # ASSUMED (HBM3e)
+    gpu_peak_flops: 4.5e+15  # ASSUMED (B200 dense FP8)
+    pue: 1.2                 # GUESS — unknown
+    mfu_mem: 0.60
+    mfu_compute: 0.35
+  cscs_inference:
+    label: CSCS-Inference (GH200, PUE 1.2)
+    gpu_tdp_w: 600           # GH200 GPU power cap (450-1000W range; cap assumed)
+    gpu_mem_bw_gbs: 4800     # GH200 HBM3e (96GB variant; 4.0 if HBM3 120GB)
+    gpu_peak_flops: 2.0e+15  # H100-class dense FP8
+    pue: 1.2
+    mfu_mem: 0.60
+    mfu_compute: 0.35
+  riken:
+    label: RIKEN AI-for-Science (GB200 NVL4, PUE 2.0)
+    gpu_tdp_w: 1200          # B200 liquid-cooled
+    gpu_mem_bw_gbs: 8000     # HBM3e
+    gpu_peak_flops: 4.5e+15  # B200 dense FP8
+    pue: 2.0
+    mfu_mem: 0.60
+    mfu_compute: 0.35
+
+defaults:                 # used for models not listed below
+  provider: swissai
+  params_b: 200
+  active_b: 25
+  bits_per_weight: 1      # 8 = fp32-ish, 2 = bf16, 1 = fp8
+
+models:
+  # NOTE: parameter counts are still PLACEHOLDERS — only the provider
+  # hardware above is user-confirmed.
+  # --- swissai (RCP-AIaaS/... prefix) ---
+  RCP-AIaaS/zai-org/GLM-5.3-Flash:
+    provider: swissai
+    params_b: 355          # TODO placeholder
+    active_b: 32
+  RCP-AIaaS/deepseek-ai/DeepSeek-V4.1-Flash-1017:
+    provider: swissai
+    params_b: 230          # TODO placeholder (MoE guess, V3-lineage)
+    active_b: 21
+  RCP-AIaaS/moonshotai/Kimi-K3.1-Pro:
+    provider: swissai
+    params_b: 1000         # TODO placeholder (K2 was 1T-A32B)
+    active_b: 32
+  RCP-AIaaS/Qwen/Qwen3.5-397B-A17B:
+    provider: swissai
+    params_b: 397
+    active_b: 17
+  # --- riken (unprefixed names observed) ---
+  zai-org/GLM-5.2:
+    provider: riken
+    params_b: 355
+    active_b: 32
+  Qwen/Qwen3.6-35B-A3B:
+    provider: riken
+    params_b: 35
+    active_b: 3
+  # --- cscs_inference ---
+  deepseek-ai/DeepSeek-V4.1-Flash-reasoning:
+    provider: cscs_inference
+    params_b: 230
+    active_b: 21

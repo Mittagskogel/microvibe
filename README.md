@@ -1,0 +1,70 @@
+# Microwave Farm ⚡☢
+
+Quirky ASCII monitor for how much power your Hermes agents are consuming,
+measured in **running microwaves** (1 microwave ≈ 1 kW wall power ≈ 1
+serving GPU).
+
+Solid-body (box2D-lite) physics: microwaves drop in from the top when an
+agent's load spins up, bounce, stack, and dangle catenary cables to an
+outlet rack on the right, grouped by agent and model. When an agent
+finishes, its microwaves poof into particles. A recently-active agent
+keeps one keep-alive microwave for `idle_timeout_s`, then unplugs. Only
+*live* token flow counts — historical usage is baseline, never replayed,
+so a freshly opened display starts empty and fills as agents work.
+
+## Watch it
+
+```bash
+ssh mkzc
+python3 ~/.hermes/microwaves/tui.py        # q quits
+python3 ~/.hermes/microwaves/tui.py --selftest   # scripted demo, no DB
+```
+
+## How the power estimate works
+
+Data comes from Hermes' own bookkeeping in `~/.hermes/state.db`:
+`session_model_usage` (token deltas per session/model, polled every 2 s)
+and `sessions.started_at/ended_at` (agent on/off events). Groups are
+`(agent_source, model)` pairs — `mattermost`, `subagent`, `cron`, …
+
+Per model, from `models.yaml`:
+
+```
+decode  tok/s/GPU = 8 · mem_bw · mfu_mem / (active_params · bits_per_weight)
+prefill tok/s/GPU = peak_flops · mfu_compute / (2 · total_params)
+```
+
+Each poll's token deltas are converted to **GPU-seconds**
+(out + reasoning + 0.15·cache-read via decode rate; input via prefill
+rate), giving GPU-equivalent utilization `u = GPU-s / wall-s` over a
+sliding 20 s window. With facility PUE applied:
+
+- **marginal kW** = `u · GPU TDP · PUE` — true marginal wall draw (header)
+- **reserved kW** = `ceil(u) · GPU TDP · PUE` — capacity the pool keeps warm
+- **microwaves** = `ceil(reserved kW)`, min 1 while recently active
+
+## Hardware (user-provided 2026-12-14)
+
+| provider        | GPU                 | TDP (assumed cap) | PUE  |
+|-----------------|---------------------|-------------------|------|
+| riken           | GB200 NVL4 (B200)   | 1200 W            | 2.0  |
+| cscs_inference  | GH200 (H100-class)  | 600 W             | 1.2  |
+| swissai (RCP)   | Blackwell, unknown  | 1200 W (guess)    | 1.2 (guess) |
+
+Refs: https://github.com/RIKEN-RCCS/AI-for-Science-Supercomputer ,
+https://docs.cscs.ch/services/inference/api/
+
+⚠ **Still placeholders:** model parameter counts (`params_b`/`active_b`),
+exact GPU TDP/bandwidth caps, swissai details, and the mfu_* utilization
+factors. Edit `~/.hermes/microwaves/models.yaml` as data lands — no code
+changes needed. Known blind spot: Honcho's memory traffic calls CSCS
+directly and never passes through `state.db`.
+
+## Files
+
+| file         | role                                              |
+|--------------|---------------------------------------------------|
+| `tui.py`     | physics + curses rendering (`--selftest` mode)    |
+| `usage.py`   | read-only state.db polling → per-group power      |
+| `power.py`   | energy model (GPU-seconds, PUE, kW)               |
+| `models.yaml`| all editable hardware/model constants             |
