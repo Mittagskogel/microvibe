@@ -483,11 +483,15 @@ def _draw_hills(canvas, sim, floor_y, panel_x):
                 canvas.put(x, y, ch, color)
 
 
-def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True):
+def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
+               tree_color="tree", trunk_color="trunk"):
     """Draw a single pine tree rooted at base_y."""
     if has_trunk:
         for ty in range(trunk_h):
-            canvas.put(tx, base_y - ty, "┤" if ty == trunk_h - 1 else "║", "trunk")
+            # thick trunk: center + one side column
+            canvas.put(tx, base_y - ty, "┤" if ty == trunk_h - 1 else "║", trunk_color)
+            canvas.put(tx - 1, base_y - ty, "║", trunk_color)
+            canvas.put(tx + 1, base_y - ty, "║", trunk_color)
         fol_bottom = base_y - trunk_h
     else:
         fol_bottom = base_y
@@ -499,35 +503,38 @@ def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True):
         for dx in range(-w, w + 1):
             idx = dx + w
             if level == th - 1 and dx == 0:
-                canvas.put(tx + dx, yy, "▲", "tree")
+                canvas.put(tx + dx, yy, "▲", tree_color)
             elif abs(dx) == w:
-                canvas.put(tx + dx, yy, "/" if dx < 0 else "\\", "tree")
+                canvas.put(tx + dx, yy, "/" if dx < 0 else "\\", tree_color)
             elif snow[level][idx]:
                 canvas.put(tx + dx, yy, "·", "tree_snow")
             else:
-                canvas.put(tx + dx, yy, "▒", "tree")
+                canvas.put(tx + dx, yy, "▒", tree_color)
     if th > 0:
         canvas.put(tx, fol_bottom - th, "✧", "snow")
 
 
 def _draw_trees(canvas, sim, floor_y):
-    # Far trees: tiny, no trunks, on far hill (layer 0 = ░)
+    # Far trees: tiny, no trunks, on far hill (layer 0 = ░), darkest
     far_profile = sim.hill_layers[0][0] if sim.hill_layers else None
     for tx, th, snow in sim.far_trees:
         base_y = far_profile[tx] if far_profile and tx < len(far_profile) else floor_y - 14
-        _draw_tree(canvas, tx, th, 0, snow, base_y, has_trunk=False)
+        _draw_tree(canvas, tx, th, 0, snow, base_y, has_trunk=False,
+                   tree_color="tree_far")
 
-    # Mid trees: current size, on mid hill (layer 1 = ▒)
+    # Mid trees: current size, on mid hill (layer 1 = ▒), medium
     mid_profile = sim.hill_layers[1][0] if len(sim.hill_layers) > 1 else None
     for tx, th, trunk_h, snow in sim.mid_trees:
         base_y = mid_profile[tx] if mid_profile and tx < len(mid_profile) else floor_y - 10
-        _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True)
+        _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
+                   tree_color="tree_mid", trunk_color="trunk_mid")
 
-    # Near trees: large, on near hill (layer 2 = ▓)
+    # Near trees: large, on near hill (layer 2 = ▓), brightest
     near_profile = sim.hill_layers[2][0] if len(sim.hill_layers) > 2 else None
     for tx, th, trunk_h, snow in sim.trees:
         base_y = near_profile[tx] if near_profile and tx < len(near_profile) else floor_y - 6
-        _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True)
+        _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
+                   tree_color="tree", trunk_color="trunk")
 
 
 def _draw_snowflakes(canvas, sim, floor_y, panel_x):
@@ -794,11 +801,14 @@ COLOR_MAP = {
     "poof": _color_spec("MAGENTA", 5, True),
     "dim": _color_spec("WHITE", 7, False),
     "star": _color_spec("WHITE", 7, False),
-    "tree": _color_spec("GREEN", 2, True),
+    "tree": _color_spec("GREEN", 2, True),       # near: bright green
+    "tree_mid": _color_spec("GREEN", 2, False),   # mid: dim green
+    "tree_far": _color_spec("BLUE", 4, False),     # far: dark blue-green
     "tree_snow": _color_spec("WHITE", 7, False),
     "snow": _color_spec("WHITE", 7, False),
     "snow_fill": _color_spec("WHITE", 7, False),
-    "trunk": _color_spec("RED", 1, False),
+    "trunk": _color_spec("RED", 1, False),         # near: brown (dim red)
+    "trunk_mid": _color_spec("RED", 1, False),     # mid: same brown
     "hill_far": _color_spec("WHITE", 7, False),
     "hill_mid": _color_spec("WHITE", 7, False),
     "hill_near": _color_spec("WHITE", 7, True),
