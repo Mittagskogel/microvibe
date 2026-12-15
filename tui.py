@@ -56,7 +56,7 @@ class Box:
         self.wobble = 0.0
         self.t = random.random() * 4.0
         self.settled = False
-        self.snow_on_top = 0.0    # snow accumulated on top of this box
+        self.snow_on_top = [0.0] * int(BOX_W)  # per-column snow on box top
         self.hot = False           # set by apply() from state
 
     @property
@@ -246,16 +246,18 @@ class Sim:
                     # snow lands on top of a settled box
                     box, box_top = box_tops[col]
                     if s.y >= box_top - 0.5:
-                        if box.hot:
-                            if random.random() < 0.6:
-                                self.particles.append(Particle(
-                                    col + random.uniform(0, 1),
-                                    box_top - 0.5, False))
-                                self.particles[-1].color = "steam"
-                                self.particles[-1].ch = random.choice("'·~")
-                                self.particles[-1].life = 0.6
-                        else:
-                            box.snow_on_top = min(box.snow_on_top + 0.04, 3.0)
+                        rel_col = col - int(box.x)
+                        if 0 <= rel_col < len(box.snow_on_top):
+                            if box.hot:
+                                if random.random() < 0.6:
+                                    self.particles.append(Particle(
+                                        col + random.uniform(0, 1),
+                                        box_top - 0.5, False))
+                                    self.particles[-1].color = "steam"
+                                    self.particles[-1].ch = random.choice("'·~")
+                                    self.particles[-1].life = 0.6
+                            else:
+                                box.snow_on_top[rel_col] = min(box.snow_on_top[rel_col] + 0.04, 3.0)
                         s.y = -random.uniform(0, 3)
                         s.x = random.uniform(0, self.play_w)
                         s.ch = random.choice("·.,❄*")
@@ -270,17 +272,19 @@ class Sim:
                 s.x = random.uniform(0, self.play_w)
                 s.ch = random.choice("·.,❄*")
 
-        # melt snow_on_top on hot boxes
+        # melt snow_on_top on hot boxes (per-column)
         for b in self.boxes:
-            if b.settled and b.hot and b.snow_on_top > 0:
-                b.snow_on_top = max(0.0, b.snow_on_top - dt * 0.5)
-                if random.random() < dt * 8:
-                    self.particles.append(Particle(
-                        b.x + random.uniform(0, BOX_W),
-                        b.y - 0.5, False))
-                    self.particles[-1].color = "steam"
-                    self.particles[-1].ch = random.choice("'·~")
-                    self.particles[-1].life = 0.6
+            if b.settled and b.hot:
+                for i in range(len(b.snow_on_top)):
+                    if b.snow_on_top[i] > 0:
+                        b.snow_on_top[i] = max(0.0, b.snow_on_top[i] - dt * 0.5)
+                        if random.random() < dt * 4:
+                            self.particles.append(Particle(
+                                b.x + i + random.uniform(0, 1),
+                                b.y - 0.5, False))
+                            self.particles[-1].color = "steam"
+                            self.particles[-1].ch = random.choice("'·~")
+                            self.particles[-1].life = 0.6
 
         # snap settled boxes to integer positions so their cables don't jitter
         for b in self.boxes:
@@ -559,13 +563,17 @@ def render_grid(W, H, sim, state, t_now):
             s = line.format(plate=plate)
             for k, ch in enumerate(s):
                 put(bx + k, by + r, ch, color)
-        # snow accumulated on top of cold settled boxes (block elements)
-        if b.settled and b.snow_on_top > 0.2:
-            full_rows = int(b.snow_on_top)
-            frac = b.snow_on_top - full_rows
-            frac_idx = int(frac * 8) if frac > 0.01 else 0
-            for sr in range(full_rows + (1 if frac_idx > 0 else 0)):
-                for k in range(int(BOX_W)):
+        # snow accumulated on top of cold settled boxes (per-column, block elements)
+        if b.settled:
+            for k in range(int(BOX_W)):
+                sd = b.snow_on_top[k] if k < len(b.snow_on_top) else 0
+                if sd < 0.2:
+                    continue
+                full_rows = int(sd)
+                frac = sd - full_rows
+                frac_idx = int(frac * 8) if frac > 0.01 else 0
+                rows_to_draw = full_rows + (1 if frac_idx > 0 else 0)
+                for sr in range(rows_to_draw):
                     if sr == 0 and frac_idx > 0:
                         ch = SNOW_BLOCKS[frac_idx]
                     elif sr < full_rows:
