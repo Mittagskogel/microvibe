@@ -165,17 +165,19 @@ class Sim:
         for _ in range(3):
             for b in self.boxes:
                 if b.y + BOX_H >= self.floor_y:
-                    # land on accumulated snow (use max depth under the box)
+                    # compute effective floor including snow depth
                     bx0 = max(0, int(b.x))
                     bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
                     sd = max(self.snow_depth[c] for c in range(bx0, bx1)) if bx1 > bx0 else 0
-                    b.y = self.floor_y - sd - BOX_H
-                    # crush fractional snow to integer (no bounce on ground)
-                    if b.vy > 0:
-                        for c in range(bx0, bx1):
-                            self.snow_depth[c] = float(int(self.snow_depth[c]))
-                        b.vy = 0.0
-                    b.vx *= 0.90
+                    effective_floor = self.floor_y - sd
+                    if b.y + BOX_H >= effective_floor:
+                        b.y = effective_floor - BOX_H
+                        # crush fractional snow to integer (no bounce on ground)
+                        if b.vy > 0:
+                            for c in range(bx0, bx1):
+                                self.snow_depth[c] = float(int(self.snow_depth[c]))
+                            b.vy = 0.0
+                        b.vx *= 0.90
                 if b.x < 1:
                     b.x = 1.0
                     b.vx = abs(b.vx) * 0.3
