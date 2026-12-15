@@ -131,7 +131,7 @@ class Sim:
         self.hill_layers = []
         for layer in range(3):
             # layer 0=far (highest, smallest amplitude), 2=near (lowest, largest)
-            base = floor_y - 14 + layer * 4   # far at floor_y-14, near at floor_y-6
+            base = floor_y - 18 + layer * 6   # far at floor_y-18, mid at -12, near at -6
             amp = 1.3 + layer * 0.6           # far=1.3, near=2.5
             freq = 0.06 + (2 - layer) * 0.025  # far has lower freq (wider hills)
             phase = layer * 2.1
@@ -168,10 +168,12 @@ class Sim:
                     for lv in range(th)]
             self.mid_trees.append((tx, th, trunk_h, snow))
 
-        # far trees: tiny, no trunks
-        n_far = max(3, min(8, play_w // 12))
-        for _ in range(n_far):
-            tx = rng.randint(2, max(3, play_w - 5))
+        # far trees: tiny, no trunks, dense like a wooded ridge
+        n_far = max(6, min(14, play_w // 6))
+        far_spacing = max(3, play_w // n_far)
+        for i in range(n_far):
+            tx = 2 + i * far_spacing + rng.randint(-1, 1)
+            tx = max(2, min(play_w - 5, tx))
             th = rng.randint(2, 3)
             snow = [[rng.random() < 0.3 for _ in range(2 * (lv + 2) + 1)]
                     for lv in range(th)]
@@ -484,14 +486,14 @@ def _draw_hills(canvas, sim, floor_y, panel_x):
 
 
 def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
-               tree_color="tree", trunk_color="trunk"):
+               tree_color="tree", trunk_color="trunk", thick_trunk=False):
     """Draw a single pine tree rooted at base_y."""
     if has_trunk:
         for ty in range(trunk_h):
-            # thick trunk: center + one side column
             canvas.put(tx, base_y - ty, "┤" if ty == trunk_h - 1 else "║", trunk_color)
-            canvas.put(tx - 1, base_y - ty, "║", trunk_color)
-            canvas.put(tx + 1, base_y - ty, "║", trunk_color)
+            if thick_trunk:
+                canvas.put(tx - 1, base_y - ty, "║", trunk_color)
+                canvas.put(tx + 1, base_y - ty, "║", trunk_color)
         fol_bottom = base_y - trunk_h
     else:
         fol_bottom = base_y
@@ -518,14 +520,14 @@ def _draw_trees(canvas, sim, floor_y):
     # Far trees: tiny, no trunks, on far hill (layer 0 = ░), darkest
     far_profile = sim.hill_layers[0][0] if sim.hill_layers else None
     for tx, th, snow in sim.far_trees:
-        base_y = far_profile[tx] if far_profile and tx < len(far_profile) else floor_y - 14
+        base_y = far_profile[tx] if far_profile and tx < len(far_profile) else floor_y - 18
         _draw_tree(canvas, tx, th, 0, snow, base_y, has_trunk=False,
                    tree_color="tree_far")
 
     # Mid trees: current size, on mid hill (layer 1 = ▒), medium
     mid_profile = sim.hill_layers[1][0] if len(sim.hill_layers) > 1 else None
     for tx, th, trunk_h, snow in sim.mid_trees:
-        base_y = mid_profile[tx] if mid_profile and tx < len(mid_profile) else floor_y - 10
+        base_y = mid_profile[tx] if mid_profile and tx < len(mid_profile) else floor_y - 12
         _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
                    tree_color="tree_mid", trunk_color="trunk_mid")
 
@@ -534,7 +536,7 @@ def _draw_trees(canvas, sim, floor_y):
     for tx, th, trunk_h, snow in sim.trees:
         base_y = near_profile[tx] if near_profile and tx < len(near_profile) else floor_y - 6
         _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
-                   tree_color="tree", trunk_color="trunk")
+                   tree_color="tree", trunk_color="trunk", thick_trunk=True)
 
 
 def _draw_snowflakes(canvas, sim, floor_y, panel_x):
