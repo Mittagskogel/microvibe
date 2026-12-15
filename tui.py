@@ -56,6 +56,8 @@ class Box:
         self.wobble = 0.0
         self.t = random.random() * 4.0
         self.settled = False
+        self.snow_on_top = 0.0    # snow accumulated on top of this box
+        self.hot = False           # set by apply() from state
 
     @property
     def center(self):
@@ -163,7 +165,10 @@ class Sim:
         for _ in range(3):
             for b in self.boxes:
                 if b.y + BOX_H >= self.floor_y:
-                    b.y = self.floor_y - BOX_H
+                    # land on accumulated snow
+                    col = int(b.x + BOX_W / 2)
+                    sd = self.snow_depth[col] if 0 <= col < len(self.snow_depth) else 0
+                    b.y = self.floor_y - sd - BOX_H
                     if b.vy > 0:
                         if b.vy > 1.5:
                             b.wobble = max(b.wobble, min(1.0, b.vy / 9.0))
@@ -216,17 +221,45 @@ class Sim:
             p.life -= dt * 1.1
         self.particles = [p for p in self.particles if p.life > 0 and p.y < self.floor_y + 1]
 
-        # snowflakes drift down with gentle sway, accumulate on ground
+        # snowflakes drift down with gentle sway
+        # Build occupied-column map for settled boxes
+        occupied = {}  # col -> box
+        for b in self.boxes:
+            if b.settled:
+                for c in range(int(b.x), int(b.x + BOX_W)):
+                    if 0 <= c < len(self.snow_depth):
+                        occupied[c] = b
+
         for s in self.snowflakes:
             s.y += s.vy * dt * 8
             s.sway_phase += dt * 1.5
             s.x += math.sin(s.sway_phase) * s.sway * dt * 3
-            # land at the visual ground surface (account for ground_h)
             col = int(s.x)
             if 0 <= col < len(self.snow_depth):
                 gh = self.ground_h[col] if hasattr(self, 'ground_h') and col < len(self.ground_h) else 0
                 ground_y = self.floor_y + gh - 1
-                if s.y >= ground_y - 0.5:
+                box = occupied.get(col)
+                if box is not None:
+                    # snow lands on top of the box
+                    box_top = box.y
+                    if s.y >= box_top - 0.5:
+                        if box.hot:
+                            # hot box: melt → steam
+                            if random.random() < 0.6:
+                                self.particles.append(Particle(
+                                    col + random.uniform(0, 1),
+                                    box_top - 0.5, False))
+                                self.particles[-1].color = "steam"
+                                self.particles[-1].ch = random.choice("'·~")
+                                self.particles[-1].life = 0.6
+                        else:
+                            # cold box: accumulate snow on top
+                            box.snow_on_top = min(box.snow_on_top + 0.04, 3.0)
+                        s.y = -random.uniform(0, 3)
+                        s.x = random.uniform(0, self.play_w)
+                        s.ch = random.choice("·.,❄*")
+                elif s.y >= ground_y - self.snow_depth[col] - 0.5:
+                    # deposit on ground (only if not under a settled box)
                     self.snow_depth[col] = min(self.snow_depth[col] + 0.04, 4.0)
                     s.y = -random.uniform(0, 3)
                     s.x = random.uniform(0, self.play_w)
@@ -236,24 +269,17 @@ class Sim:
                 s.x = random.uniform(0, self.play_w)
                 s.ch = random.choice("·.,❄*")
 
-        # melt snow under hot settled microwaves
+        # melt snow_on_top on hot boxes
         for b in self.boxes:
-            if not b.settled:
-                continue
-            bx0 = max(0, int(b.x))
-            bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
-            by_bottom = b.y + BOX_H
-            if by_bottom >= self.floor_y - 1:
-                for col in range(bx0, bx1):
-                    if self.snow_depth[col] > 0:
-                        self.snow_depth[col] = max(0.0, self.snow_depth[col] - dt * 0.5)
-                        if random.random() < dt * 8:
-                            self.particles.append(Particle(
-                                col + random.uniform(0, 1),
-                                b.y - 0.5, False))
-                            self.particles[-1].color = "steam"
-                            self.particles[-1].ch = random.choice("'·~")
-                            self.particles[-1].life = 0.6
+            if b.settled and b.hot and b.snow_on_top > 0:
+                b.snow_on_top = max(0.0, b.snow_on_top - dt * 0.5)
+                if random.random() < dt * 8:
+                    self.particles.append(Particle(
+                        b.x + random.uniform(0, BOX_W),
+                        b.y - 0.5, False))
+                    self.particles[-1].color = "steam"
+                    self.particles[-1].ch = random.choice("'·~")
+                    self.particles[-1].life = 0.6
 
         # snap settled boxes to integer positions so their cables don't jitter
         for b in self.boxes:
@@ -295,6 +321,10 @@ class Sim:
             elif ev == "unplug":
                 self.poof_group(group, big=False)
         for group, st in state.items():
+            hot = st.get("kw_marginal", 0) > 2.0
+            for b in self.boxes:
+                if b.group == group:
+                    b.hot = hot
             count = sum(1 for b in self.boxes if b.group == group)
             target = st["microwaves"]
             while count > target:
@@ -519,6 +549,12 @@ def render_grid(W, H, sim, state, t_now):
             s = line.format(plate=plate)
             for k, ch in enumerate(s):
                 put(bx + k, by + r, ch, color)
+        # snow accumulated on top of cold settled boxes
+        if b.settled and b.snow_on_top > 0.5:
+            snow_rows = int(b.snow_on_top)
+            for sr in range(snow_rows):
+                for k in range(int(BOX_W)):
+                    put(bx + k, by - 1 - sr, "▒" if sr < snow_rows - 1 else "▔", "snow")
         # steam: normal when hot, extra when snow is melting underneath
         kw = state.get(b.group, {}).get("kw_marginal", 0)
         if kw > 0.8 and random.random() < 0.35:
