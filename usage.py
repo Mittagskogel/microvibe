@@ -36,7 +36,6 @@ class UsagePoller:
         self.plugged = {}              # group -> True while we have boxes out
         self.state = {}                # group -> dict (see module docstring)
         self.source_of = {}            # sid -> source
-        self.open_sids = set()         # sids without ended_at
 
     # ------------------------------------------------------------------ poll
     def poll(self, now=None):

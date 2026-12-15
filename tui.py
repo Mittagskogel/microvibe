@@ -15,7 +15,7 @@ import os
 import random
 import sys
 import time
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -24,13 +24,14 @@ try:
 except ImportError:  # selftest on curses-less machines
     curses = None
 
-from power import PowerModel            # noqa: E402
+from power import PowerModel              # noqa: E402
 from usage import UsagePoller, FakePoller  # noqa: E402
 
 G = 34.0            # gravity, cells/s^2
 BOX_W, BOX_H = 14.0, 6.0
 PLATES = "-\\|/"
 POOF_CHARS = "*+x°·o'"
+SNOW_BLOCKS = " ▁▂▃▄▅▆▇█"
 
 MW_ART = (
     "┌────────────┐",
@@ -65,7 +66,7 @@ class Box:
 
 
 class Particle:
-    def __init__(self, x, y, big=False):
+    def __init__(self, x, y, big=False, kind="poof"):
         ang = random.uniform(0, 2 * math.pi)
         spd = random.uniform(2, 11 if big else 7)
         self.x, self.y = x, y
@@ -73,6 +74,15 @@ class Particle:
         self.life = 1.0
         self.ch = random.choice(POOF_CHARS)
         self.color = "poof"
+        if kind == "steam":
+            self.color = "steam"
+            self.ch = random.choice("'·~")
+            self.life = 0.6
+
+    @classmethod
+    def steam(cls, x, y):
+        """Create a steam particle without post-construction mutation."""
+        return cls(x, y, kind="steam")
 
 
 class Snowflake:
@@ -123,7 +133,7 @@ class Sim:
             # layer 0=far (highest, smallest amplitude), 2=near (lowest, largest)
             base = floor_y - 14 + layer * 4   # far at floor_y-14, near at floor_y-6
             amp = 1.3 + layer * 0.6           # far=1.3, near=2.5
-            freq = 0.06 + (2 - layer) * 0.025 # far has lower freq (wider hills)
+            freq = 0.06 + (2 - layer) * 0.025  # far has lower freq (wider hills)
             phase = layer * 2.1
             ch = "░▒▓"[layer]               # far=light, near=dense
             color = "hill_far" if layer == 0 else "hill_mid" if layer == 1 else "hill_near"
@@ -136,7 +146,7 @@ class Sim:
         # trees sit on the hilly ground
         self.trees = []
         n_trees = max(2, min(6, play_w // 18))
-        for i in range(n_trees):
+        for _ in range(n_trees):
             tx = rng.randint(3, max(4, play_w - 8))
             th = rng.randint(4, 7)
             trunk_h = rng.randint(1, 2)
@@ -155,67 +165,77 @@ class Sim:
         self.snow_depth = [0.0] * panel_x
 
     # ------------------------------------------------------------- dynamics
-    def step(self, dt):
-        for b in self.boxes:
+    @staticmethod
+    def _integrate_boxes(boxes, dt):
+        for b in boxes:
             b.vy += G * dt
             b.x += b.vx * dt
             b.y += b.vy * dt
             b.wobble *= 0.90
             b.t += dt
+
+    def _constrain_box(self, b):
+        if b.y + BOX_H >= self.floor_y:
+            # compute effective floor including snow depth
+            bx0 = max(0, int(b.x))
+            bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
+            sd = max(self.snow_depth[c] for c in range(bx0, bx1)) if bx1 > bx0 else 0
+            effective_floor = self.floor_y - sd
+            if b.y + BOX_H >= effective_floor:
+                b.y = effective_floor - BOX_H
+                # crush fractional snow to integer (no bounce on ground)
+                if b.vy > 0:
+                    for c in range(bx0, bx1):
+                        self.snow_depth[c] = float(int(self.snow_depth[c]))
+                    b.vy = 0.0
+                b.vx *= 0.90
+        if b.x < 1:
+            b.x = 1.0
+            b.vx = abs(b.vx) * 0.3
+        if b.x + BOX_W > self.play_w - 1:
+            b.x = self.play_w - 1 - BOX_W
+            b.vx = -abs(b.vx) * 0.3
+        if b.y < -40:
+            b.y = -40.0
+
+    @staticmethod
+    def _resolve_box_pair(a, c):
+        ox = min(a.x + BOX_W, c.x + BOX_W) - max(a.x, c.x)
+        oy = min(a.y + BOX_H, c.y + BOX_H) - max(a.y, c.y)
+        if ox <= 0.4 or oy <= 0.4:
+            return
+        upper, lower = (a, c) if a.y < c.y else (c, a)
+        if oy <= ox:
+            upper.y = lower.y - BOX_H
+            if upper.vy > 1.0:
+                imp = min(1.0, upper.vy / 9.0)
+                upper.wobble = max(upper.wobble, imp)
+                lower.wobble = max(lower.wobble, imp * 0.6)
+                lower.vy += upper.vy * 0.15
+            upper.vy = -upper.vy * 0.18 if upper.vy > 0 else upper.vy
+            if abs(upper.vy) < 1.0:
+                upper.vy = 0.0
+            upper.vx *= 0.94
+        else:
+            left, right = (a, c) if a.x < c.x else (c, a)
+            push = (ox - 0.4) / 2.0
+            left.x -= push
+            right.x += push
+            left.vx = -abs(left.vx) * 0.4 - 1.0
+            right.vx = abs(right.vx) * 0.4 + 1.0
+            left.wobble = max(left.wobble, 0.4)
+            right.wobble = max(right.wobble, 0.4)
+
+    def _resolve_collisions(self):
         for _ in range(3):
             for b in self.boxes:
-                if b.y + BOX_H >= self.floor_y:
-                    # compute effective floor including snow depth
-                    bx0 = max(0, int(b.x))
-                    bx1 = min(len(self.snow_depth), int(b.x + BOX_W))
-                    sd = max(self.snow_depth[c] for c in range(bx0, bx1)) if bx1 > bx0 else 0
-                    effective_floor = self.floor_y - sd
-                    if b.y + BOX_H >= effective_floor:
-                        b.y = effective_floor - BOX_H
-                        # crush fractional snow to integer (no bounce on ground)
-                        if b.vy > 0:
-                            for c in range(bx0, bx1):
-                                self.snow_depth[c] = float(int(self.snow_depth[c]))
-                            b.vy = 0.0
-                        b.vx *= 0.90
-                if b.x < 1:
-                    b.x = 1.0
-                    b.vx = abs(b.vx) * 0.3
-                if b.x + BOX_W > self.play_w - 1:
-                    b.x = self.play_w - 1 - BOX_W
-                    b.vx = -abs(b.vx) * 0.3
-                if b.y < -40:
-                    b.y = -40.0
+                self._constrain_box(b)
             n = len(self.boxes)
             for i in range(n):
-                a = self.boxes[i]
                 for j in range(i + 1, n):
-                    c = self.boxes[j]
-                    ox = min(a.x + BOX_W, c.x + BOX_W) - max(a.x, c.x)
-                    oy = min(a.y + BOX_H, c.y + BOX_H) - max(a.y, c.y)
-                    if ox <= 0.4 or oy <= 0.4:
-                        continue
-                    upper, lower = (a, c) if a.y < c.y else (c, a)
-                    if oy <= ox:
-                        upper.y = lower.y - BOX_H
-                        if upper.vy > 1.0:
-                            imp = min(1.0, upper.vy / 9.0)
-                            upper.wobble = max(upper.wobble, imp)
-                            lower.wobble = max(lower.wobble, imp * 0.6)
-                            lower.vy += upper.vy * 0.15
-                        upper.vy = -upper.vy * 0.18 if upper.vy > 0 else upper.vy
-                        if abs(upper.vy) < 1.0:
-                            upper.vy = 0.0
-                        upper.vx *= 0.94
-                    else:
-                        left, right = (a, c) if a.x < c.x else (c, a)
-                        push = (ox - 0.4) / 2.0
-                        left.x -= push
-                        right.x += push
-                        left.vx = -abs(left.vx) * 0.4 - 1.0
-                        right.vx = abs(right.vx) * 0.4 + 1.0
-                        left.wobble = max(left.wobble, 0.4)
-                        right.wobble = max(right.wobble, 0.4)
+                    self._resolve_box_pair(self.boxes[i], self.boxes[j])
+
+    def _step_particles(self, dt):
         for p in self.particles:
             p.vy += G * 0.35 * dt
             p.x += p.vx * dt
@@ -223,8 +243,8 @@ class Sim:
             p.life -= dt * 1.1
         self.particles = [p for p in self.particles if p.life > 0 and p.y < self.floor_y + 1]
 
-        # snowflakes drift down with gentle sway
-        # Build frozen-column set for settled boxes (snow stops depositing there)
+    def _snow_columns(self):
+        """Return frozen columns and settled-box tops for snow deposition."""
         frozen_cols = set()
         box_tops = {}  # col -> (box, top_y) for snow-on-top landing
         for b in self.boxes:
@@ -233,68 +253,74 @@ class Sim:
                     if 0 <= c < len(self.snow_depth):
                         frozen_cols.add(c)
                         box_tops[c] = (b, b.y)
+        return frozen_cols, box_tops
 
+    def _reset_snowflake(self, s):
+        s.y = -random.uniform(0, 3)
+        s.x = random.uniform(0, self.play_w)
+        s.ch = random.choice("·.,❄*")
+
+    def _step_snowflake(self, s, dt, frozen_cols, box_tops):
+        s.y += s.vy * dt * 8
+        s.sway_phase += dt * 1.5
+        s.x += math.sin(s.sway_phase) * s.sway * dt * 3
+        col = int(s.x)
+        if 0 <= col < len(self.snow_depth):
+            gh = self.ground_h[col] if hasattr(self, "ground_h") and col < len(self.ground_h) else 0
+            ground_y = self.floor_y + gh - 1
+            if col in box_tops:
+                # snow lands on top of a settled box
+                box, box_top = box_tops[col]
+                if s.y >= box_top - 0.5:
+                    rel_col = col - int(box.x)
+                    if 0 <= rel_col < len(box.snow_on_top):
+                        if box.hot:
+                            if random.random() < 0.6:
+                                self.particles.append(Particle.steam(
+                                    col + random.uniform(0, 1), box_top - 0.5))
+                        else:
+                            box.snow_on_top[rel_col] = min(box.snow_on_top[rel_col] + 0.04, 3.0)
+                    self._reset_snowflake(s)
+            elif col not in frozen_cols and s.y >= ground_y - self.snow_depth[col] - 0.5:
+                # deposit on ground (not under a settled box)
+                self.snow_depth[col] = min(self.snow_depth[col] + 0.04, 4.0)
+                self._reset_snowflake(s)
+        elif s.y >= self.floor_y - 0.5:
+            self._reset_snowflake(s)
+
+    def _step_snowflakes(self, dt):
+        frozen_cols, box_tops = self._snow_columns()
         for s in self.snowflakes:
-            s.y += s.vy * dt * 8
-            s.sway_phase += dt * 1.5
-            s.x += math.sin(s.sway_phase) * s.sway * dt * 3
-            col = int(s.x)
-            if 0 <= col < len(self.snow_depth):
-                gh = self.ground_h[col] if hasattr(self, 'ground_h') and col < len(self.ground_h) else 0
-                ground_y = self.floor_y + gh - 1
-                if col in box_tops:
-                    # snow lands on top of a settled box
-                    box, box_top = box_tops[col]
-                    if s.y >= box_top - 0.5:
-                        rel_col = col - int(box.x)
-                        if 0 <= rel_col < len(box.snow_on_top):
-                            if box.hot:
-                                if random.random() < 0.6:
-                                    self.particles.append(Particle(
-                                        col + random.uniform(0, 1),
-                                        box_top - 0.5, False))
-                                    self.particles[-1].color = "steam"
-                                    self.particles[-1].ch = random.choice("'·~")
-                                    self.particles[-1].life = 0.6
-                            else:
-                                box.snow_on_top[rel_col] = min(box.snow_on_top[rel_col] + 0.04, 3.0)
-                        s.y = -random.uniform(0, 3)
-                        s.x = random.uniform(0, self.play_w)
-                        s.ch = random.choice("·.,❄*")
-                elif col not in frozen_cols and s.y >= ground_y - self.snow_depth[col] - 0.5:
-                    # deposit on ground (not under a settled box)
-                    self.snow_depth[col] = min(self.snow_depth[col] + 0.04, 4.0)
-                    s.y = -random.uniform(0, 3)
-                    s.x = random.uniform(0, self.play_w)
-                    s.ch = random.choice("·.,❄*")
-            elif s.y >= self.floor_y - 0.5:
-                s.y = -random.uniform(0, 3)
-                s.x = random.uniform(0, self.play_w)
-                s.ch = random.choice("·.,❄*")
+            self._step_snowflake(s, dt, frozen_cols, box_tops)
 
-        # melt snow_on_top on hot boxes (per-column)
+    def _melt_box_snow(self, dt):
         for b in self.boxes:
             if b.settled and b.hot:
                 for i in range(len(b.snow_on_top)):
                     if b.snow_on_top[i] > 0:
                         b.snow_on_top[i] = max(0.0, b.snow_on_top[i] - dt * 0.5)
                         if random.random() < dt * 4:
-                            self.particles.append(Particle(
-                                b.x + i + random.uniform(0, 1),
-                                b.y - 0.5, False))
-                            self.particles[-1].color = "steam"
-                            self.particles[-1].ch = random.choice("'·~")
-                            self.particles[-1].life = 0.6
+                            self.particles.append(Particle.steam(
+                                b.x + i + random.uniform(0, 1), b.y - 0.5))
 
-        # snap settled boxes to integer positions so their cables don't jitter
-        for b in self.boxes:
-            was_settled = b.settled
+    @staticmethod
+    def _settle_boxes(boxes):
+        # Snap settled boxes to integer positions so their cables don't jitter.
+        for b in boxes:
             b.settled = abs(b.vx) < 0.15 and abs(b.vy) < 0.15
             if b.settled:
                 b.x = round(b.x)
                 b.y = round(b.y)
                 b.vx = 0.0
                 b.vy = 0.0
+
+    def step(self, dt):
+        self._integrate_boxes(self.boxes, dt)
+        self._resolve_collisions()
+        self._step_particles(dt)
+        self._step_snowflakes(dt)
+        self._melt_box_snow(dt)
+        self._settle_boxes(self.boxes)
 
     # ------------------------------------------------------------- events
     def poof_group(self, group, big=True):
@@ -361,45 +387,40 @@ SOCKET_COLORS = {
 }
 
 
-def source_color(source):
-    return SOURCE_COLORS.get(source, "mw_white")
+class _Canvas:
+    """Bounded character/color canvas shared by all rendering passes."""
 
+    def __init__(self, W, H):
+        self.W = W
+        self.H = H
+        self.grid = [[(" ", None)] * W for _ in range(H)]
 
-def socket_color(source):
-    return SOCKET_COLORS.get(source, "socket")
-
-
-def render_grid(W, H, sim, state, t_now):
-    grid = [[(" ", None)] * W for _ in range(H)]
-    floor_y = min(sim.floor_y, H - 2)
-    panel_w = min(30, max(18, W // 4))
-    panel_x = W - panel_w
-
-    def put(x, y, ch, color=None):
+    def put(self, x, y, ch, color=None):
         xi, yi = int(round(x)), int(round(y))
-        if 0 <= xi < W and 0 <= yi < H:
-            grid[yi][xi] = (ch, color)
+        if 0 <= xi < self.W and 0 <= yi < self.H:
+            self.grid[yi][xi] = (ch, color)
 
-    def put_text(x, y, s, color=None):
+    def put_text(self, x, y, s, color=None):
         for k, ch in enumerate(s):
-            if x + k < W:
-                put(x + k, y, ch, color)
+            if x + k < self.W:
+                self.put(x + k, y, ch, color)
 
-    # ── winter wonderland backdrop ──────────────────────────────────
-    sim._ensure_scenery(W, H, floor_y, panel_x)
 
-    # stars
+def _draw_stars(canvas, sim):
     for sx, sy, sch in sim.stars:
-        put(sx, sy, sch, "star")
+        canvas.put(sx, sy, sch, "star")
 
-    # background hill silhouettes (far → near, receding)
+
+def _draw_hills(canvas, sim, floor_y, panel_x):
     for profile, ch, color in sim.hill_layers:
         for x in range(panel_x):
             y = profile[x]
             if 2 <= y < floor_y - 3:
-                put(x, y, ch, color)
+                canvas.put(x, y, ch, color)
 
-    # pine trees on the near background hill (layer 2 = ▓)
+
+def _draw_trees(canvas, sim, floor_y):
+    # Pine trees sit on the near background hill (layer 2 = ▓).
     near_profile = sim.hill_layers[2][0] if sim.hill_layers else None
     for tx, th, trunk_h, snow in sim.trees:
         if near_profile and tx < len(near_profile):
@@ -407,7 +428,7 @@ def render_grid(W, H, sim, state, t_now):
         else:
             base_y = floor_y - 6
         for ty in range(trunk_h):
-            put(tx, base_y - ty, "┤" if ty == trunk_h - 1 else "║", "trunk")
+            canvas.put(tx, base_y - ty, "┤" if ty == trunk_h - 1 else "║", "trunk")
         fol_bottom = base_y - trunk_h
         for level in range(th):
             w = level + 2
@@ -417,64 +438,59 @@ def render_grid(W, H, sim, state, t_now):
             for dx in range(-w, w + 1):
                 idx = dx + w
                 if level == th - 1 and dx == 0:
-                    put(tx + dx, yy, "▲", "tree")
+                    canvas.put(tx + dx, yy, "▲", "tree")
                 elif abs(dx) == w:
-                    put(tx + dx, yy, "/" if dx < 0 else "\\", "tree")
+                    canvas.put(tx + dx, yy, "/" if dx < 0 else "\\", "tree")
                 elif snow[level][idx]:
-                    put(tx + dx, yy, "·", "tree_snow")
+                    canvas.put(tx + dx, yy, "·", "tree_snow")
                 else:
-                    put(tx + dx, yy, "▒", "tree")
+                    canvas.put(tx + dx, yy, "▒", "tree")
         if th > 0:
-            put(tx, fol_bottom - th, "✧", "snow")
+            canvas.put(tx, fol_bottom - th, "✧", "snow")
 
-    # falling snow (in front of hills/trees, behind microwaves)
+
+def _draw_snowflakes(canvas, sim, floor_y, panel_x):
     for s in sim.snowflakes:
-        if 0 <= int(s.x) < panel_x and int(s.y) >= 0 and int(s.y) < floor_y:
-            put(s.x, s.y, s.ch, "snow")
+        if 0 <= int(s.x) < panel_x and 0 <= int(s.y) < floor_y:
+            canvas.put(s.x, s.y, s.ch, "snow")
 
-    # hilly snowy ground + accumulated snow depth (block elements)
-    # ▁▂▃▄▅▆▇█ = U+2581..U+2588, fractional fill per row
-    SNOW_BLOCKS = " ▁▂▃▄▅▆▇█"
+
+def _snow_column_rows(depth, empty_top=None, fraction_at_bottom=False):
+    """Return snow block characters from bottom to top."""
+    full_rows = int(depth)
+    frac = depth - full_rows
+    frac_idx = int(frac * 8) if frac > 0.01 else 0
+    if fraction_at_bottom:
+        if not frac_idx:
+            return ["█"] * full_rows
+        solid_rows = (["█"] * (full_rows - 1) + ["▇"]) if full_rows else []
+        return [SNOW_BLOCKS[frac_idx]] + solid_rows
+    solid_rows = (["▇"] + ["█"] * (full_rows - 1)) if full_rows else []
+    top = SNOW_BLOCKS[frac_idx] if frac_idx else empty_top
+    return solid_rows + [top] if top is not None else solid_rows
+
+
+def _draw_ground_snow(canvas, sim, floor_y, panel_x):
+    # ▁▂▃▄▅▆▇█ = U+2581..U+2588, fractional fill per row.
     for x in range(panel_x):
         gh = sim.ground_h[x]
         gy = floor_y + gh - 1
         sd = sim.snow_depth[x] if x < len(sim.snow_depth) else 0
-        # snow surface rises with accumulated depth
         full_rows = int(sd)
-        frac = sd - full_rows
         sy = gy - full_rows
-        if 0 <= sy < H - 1:
-            # top row: fractional block
-            frac_idx = int(frac * 8) if frac > 0.01 else 0
-            if frac_idx > 0:
-                put(x, sy, SNOW_BLOCKS[frac_idx], "snow")
-            else:
-                put(x, sy, "▁", "snow")
-            # full rows below
-            for dy in range(1, full_rows + 1):
+        if 0 <= sy < canvas.H - 1:
+            rows = _snow_column_rows(sd, empty_top="▁")
+            for dy, ch in enumerate(reversed(rows)):
                 yy = sy + dy
-                if yy <= gy and yy < H - 1:
-                    put(x, yy, "█" if dy < full_rows else "▇", "snow")
-    # floor line under the outlet panel
-    for x in range(panel_x, W):
-        put(x, floor_y, "═", "floor")
+                if dy == 0 or (yy <= gy and yy < canvas.H - 1):
+                    canvas.put(x, yy, ch, "snow")
 
-    # outlet rack: frame
-    for x in range(panel_x, W):
-        put(x, 2, "═", "panel")
-    put(panel_x, 2, "╔", "panel")
-    put(W - 1, 2, "╗", "panel")
-    for y in range(3, floor_y):
-        put(panel_x, y, "║", "panel")
-        put(W - 1, y, "║", "panel")
-    put_text(panel_x + 2, 2, " OUTLETS ", "panel")
 
-    # sockets, grouped by display source (subagents nested under parent)
-    # Build display ordering: non-subagent sources as headers, subagents indented
-    # under their parent source.
-    sources_order = []          # list of (display_source, [(group, st), ...])
-    own_groups = defaultdict(list)   # source -> [(group, st)]
-    subagent_groups = defaultdict(list)  # parent_source -> [(group, st)]
+def _outlet_groups(state):
+    """Group sockets by source, nesting subagents under their parent."""
+    sources_order = []
+    own_groups = defaultdict(list)
+    subagent_groups = defaultdict(list)
     for group in sorted(state):
         st = state[group]
         source = group[0]
@@ -483,43 +499,62 @@ def render_grid(W, H, sim, state, t_now):
             subagent_groups[psrc].append((group, st))
         else:
             own_groups[source].append((group, st))
-    # build ordered list: for each source that has own groups or subagent children
     all_sources = sorted(set(list(own_groups.keys()) + list(subagent_groups.keys())))
     for src in all_sources:
-        entries = own_groups.get(src, [])
-        children = subagent_groups.get(src, [])
-        sources_order.append((src, entries, children))
+        sources_order.append((src, own_groups.get(src, []), subagent_groups.get(src, [])))
+    return sources_order
+
+
+def _draw_socket_entries(canvas, entries, row, floor_y, panel_x, panel_w, nested=False):
+    socket_of = {}
+    for group, st in entries:
+        if row >= floor_y - 2:
+            canvas.put_text(panel_x + 1, row, "…", "panel")
+            break
+        if nested:
+            short = short_model(group[1])[:panel_w - 14]
+            line = "  └⚡%-*s%4.1f" % (panel_w - 14, short, st["kw_marginal"])
+        else:
+            short = short_model(group[1])[:panel_w - 11]
+            line = "⚡%-*s%4.1f" % (panel_w - 11, short, st["kw_marginal"])
+        scol = SOCKET_COLORS.get(group[0], "socket")
+        canvas.put_text(panel_x + 1, row, line, scol if st["microwaves"] else "panel")
+        socket_of[group] = (panel_x, row)
+        row += 1
+    return socket_of, row
+
+
+def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w):
+    # Floor line under the outlet panel.
+    for x in range(panel_x, canvas.W):
+        canvas.put(x, floor_y, "═", "floor")
+    for x in range(panel_x, canvas.W):
+        canvas.put(x, 2, "═", "panel")
+    canvas.put(panel_x, 2, "╔", "panel")
+    canvas.put(canvas.W - 1, 2, "╗", "panel")
+    for y in range(3, floor_y):
+        canvas.put(panel_x, y, "║", "panel")
+        canvas.put(canvas.W - 1, y, "║", "panel")
+    canvas.put_text(panel_x + 2, 2, " OUTLETS ", "panel")
 
     socket_of = {}
     row = 4
-    for src, entries, children in sources_order:
+    for src, entries, children in _outlet_groups(state):
         if row >= floor_y - 2:
-            put_text(panel_x + 1, row, "…", "panel")
+            canvas.put_text(panel_x + 1, row, "…", "panel")
             break
-        put_text(panel_x + 1, row, src[:panel_w - 2], "panel")
+        canvas.put_text(panel_x + 1, row, src[:panel_w - 2], "panel")
         row += 1
-        for group, st in entries:
-            if row >= floor_y - 2:
-                put_text(panel_x + 1, row, "…", "panel")
-                break
-            short = short_model(group[1])[:panel_w - 11]
-            line = "⚡%-*s%4.1f" % (panel_w - 11, short, st["kw_marginal"])
-            scol = socket_color(group[0])
-            put_text(panel_x + 1, row, line, scol if st["microwaves"] else "panel")
-            socket_of[group] = (panel_x, row)
-            row += 1
-        for group, st in children:
-            if row >= floor_y - 2:
-                put_text(panel_x + 1, row, "…", "panel")
-                break
-            short = short_model(group[1])[:panel_w - 14]
-            line = "  └⚡%-*s%4.1f" % (panel_w - 14, short, st["kw_marginal"])
-            scol = socket_color(group[0])
-            put_text(panel_x + 1, row, line, scol if st["microwaves"] else "panel")
-            socket_of[group] = (panel_x, row)
-            row += 1
+        own_sockets, row = _draw_socket_entries(
+            canvas, entries, row, floor_y, panel_x, panel_w)
+        socket_of.update(own_sockets)
+        child_sockets, row = _draw_socket_entries(
+            canvas, children, row, floor_y, panel_x, panel_w, nested=True)
+        socket_of.update(child_sockets)
+    return socket_of
 
-    # cables (under the boxes)
+
+def _draw_cables(canvas, sim, socket_of, panel_x):
     for b in sim.boxes:
         sock = socket_of.get(b.group)
         if not sock:
@@ -550,112 +585,146 @@ def render_grid(W, H, sim, state, t_now):
                 ch = "/"
             else:
                 ch = "─"
-            put(bx2, by2, ch, "cable")
+            canvas.put(bx2, by2, ch, "cable")
 
-    # microwaves (solid bodies: they occlude cables behind them)
+
+def _draw_box_snow(canvas, b, bx, by):
+    if not b.settled:
+        return
+    for k in range(int(BOX_W)):
+        sd = b.snow_on_top[k] if k < len(b.snow_on_top) else 0
+        if sd < 0.2:
+            continue
+        rows = _snow_column_rows(sd, fraction_at_bottom=True)
+        for sr, ch in enumerate(rows):
+            canvas.put(bx + k, by - 1 - sr, ch, "snow")
+
+
+def _draw_microwaves(canvas, sim, state):
     for b in sim.boxes:
         bx, by = int(round(b.x)), int(round(b.y))
         hot = state.get(b.group, {}).get("kw_marginal", 0) > 2.0
-        color = "mw_hot" if hot else source_color(b.group[0])
+        color = "mw_hot" if hot else SOURCE_COLORS.get(b.group[0], "mw_white")
         running = state.get(b.group, {}).get("microwaves", 0) > 0
         plate = PLATES[int(b.t * 5) % 4] if running else "·"
         for r, line in enumerate(MW_ART):
             s = line.format(plate=plate)
             for k, ch in enumerate(s):
-                put(bx + k, by + r, ch, color)
-        # snow accumulated on top of cold settled boxes (per-column, block elements)
-        if b.settled:
-            for k in range(int(BOX_W)):
-                sd = b.snow_on_top[k] if k < len(b.snow_on_top) else 0
-                if sd < 0.2:
-                    continue
-                full_rows = int(sd)
-                frac = sd - full_rows
-                frac_idx = int(frac * 8) if frac > 0.01 else 0
-                rows_to_draw = full_rows + (1 if frac_idx > 0 else 0)
-                for sr in range(rows_to_draw):
-                    if sr == 0 and frac_idx > 0:
-                        ch = SNOW_BLOCKS[frac_idx]
-                    elif sr < full_rows:
-                        ch = "█"
-                    else:
-                        ch = "▇"
-                    put(bx + k, by - 1 - sr, ch, "snow")
+                canvas.put(bx + k, by + r, ch, color)
+        _draw_box_snow(canvas, b, bx, by)
         # steam: normal when hot, extra when snow is melting underneath
         kw = state.get(b.group, {}).get("kw_marginal", 0)
         if kw > 0.8 and random.random() < 0.35:
-            put(bx + random.randint(1, 5), by - 1, random.choice("'.·"), "steam")
+            canvas.put(bx + random.randint(1, 5), by - 1, random.choice("'.·"), "steam")
         # extra steam from snow on top of a hot microwave
         if hot and random.random() < 0.25:
-            put(bx + random.randint(2, int(BOX_W) - 3), by, random.choice(" '~"), "steam")
+            canvas.put(bx + random.randint(2, int(BOX_W) - 3), by, random.choice(" '~"), "steam")
 
-    # particles
+
+def _draw_particles(canvas, sim):
     for p in sim.particles:
-        put(p.x, p.y, p.ch, p.color)
+        canvas.put(p.x, p.y, p.ch, p.color)
 
-    # header + status
+
+def _draw_header(canvas, state):
     total_r = sum(st["kw_reserved"] for st in state.values())
     total_m = sum(st["kw_marginal"] for st in state.values())
     total_mw = sum(st["microwaves"] for st in state.values())
     n_agents = sum(1 for st in state.values() if st["microwaves"] > 0)
-    put_text(0, 0, "⚡ MICROWAVE FARM", "title")
-    put_text(0, 1, " %4.1f kW reserved · %5.2f kW marginal · %2d microwaves · %d agent(s)"
-             % (total_r, total_m, total_mw, n_agents), "title2")
+    canvas.put_text(0, 0, "⚡ MICROWAVE FARM", "title")
+    canvas.put_text(0, 1, " %4.1f kW reserved · %5.2f kW marginal · %2d microwaves · %d agent(s)"
+                    % (total_r, total_m, total_mw, n_agents), "title2")
     provs = ", ".join(sorted({st["provider_label"].split(" (")[0]
                               for st in state.values() if st["microwaves"]}))
-    put_text(0, H - 1, " q quit · 1 ☢ ≈ 1kW ≈ 1 serving GPU · estimates: models.yaml · %s"
-             % provs[:max(0, W - 62)], "dim")
-    return grid
+    canvas.put_text(0, canvas.H - 1,
+                    " q quit · 1 ☢ ≈ 1kW ≈ 1 serving GPU · estimates: models.yaml · %s"
+                    % provs[:max(0, canvas.W - 62)], "dim")
+
+
+def render_grid(W, H, sim, state):
+    canvas = _Canvas(W, H)
+    floor_y = min(sim.floor_y, H - 2)
+    panel_w = min(30, max(18, W // 4))
+    panel_x = W - panel_w
+
+    sim._ensure_scenery(W, H, floor_y, panel_x)
+    _draw_stars(canvas, sim)
+    _draw_hills(canvas, sim, floor_y, panel_x)
+    _draw_trees(canvas, sim, floor_y)
+    _draw_snowflakes(canvas, sim, floor_y, panel_x)
+    _draw_ground_snow(canvas, sim, floor_y, panel_x)
+    socket_of = _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w)
+    _draw_cables(canvas, sim, socket_of, panel_x)
+    _draw_microwaves(canvas, sim, state)
+    _draw_particles(canvas, sim)
+    _draw_header(canvas, state)
+    return canvas.grid
+
+
+MODEL_REPLACEMENTS = {
+    "RCP-AIaaS/": "",
+    "DeepSeek-V4.1-Flash": "DS4.1-Fl",
+    "Kimi-K3.1-Pro": "Kimi-K3.1",
+    "GLM-5.3-Flash": "GLM5.3-Fl",
+    "GLM-5.2": "GLM5.2",
+    "Qwen3.5-397B-A17B": "Q3.5-397B",
+    "Qwen3.6-35B-A3B": "Q3.6-35B",
+    "-1017": "",
+    "-reasoning": "(r)",
+}
 
 
 def short_model(model):
-    m = model.replace("RCP-AIaaS/", "")
-    for a, b in (("DeepSeek-V4.1-Flash", "DS4.1-Fl"), ("Kimi-K3.1-Pro", "Kimi-K3.1"),
-                 ("GLM-5.3-Flash", "GLM5.3-Fl"), ("GLM-5.2", "GLM5.2"),
-                 ("Qwen3.5-397B-A17B", "Q3.5-397B"), ("Qwen3.6-35B-A3B", "Q3.6-35B")):
-        m = m.replace(a, b)
-    m = m.replace("-1017", "").replace("-reasoning", "(r)")
+    m = model
+    for original, replacement in MODEL_REPLACEMENTS.items():
+        m = m.replace(original, replacement)
     if "/" in m:                      # drop any remaining org/ namespace
         m = m.rsplit("/", 1)[-1]
     return m
 
 
+def _color_spec(curses_name, fallback, bold):
+    """Build one curses/no-curses color-map entry."""
+    color = getattr(curses, "COLOR_" + curses_name) if curses else fallback
+    return color, bold
+
+
 COLOR_MAP = {
-    "title": (curses.COLOR_YELLOW, True) if curses else (7, True),
-    "title2": (curses.COLOR_CYAN, False) if curses else (6, False),
-    "floor": (curses.COLOR_GREEN, True) if curses else (2, True),
-    "panel": (curses.COLOR_BLUE, True) if curses else (4, True),
-    "socket": (curses.COLOR_YELLOW, True) if curses else (3, True),
-    "socket_mm": (curses.COLOR_YELLOW, True) if curses else (3, True),
-    "socket_sa": (curses.COLOR_CYAN, True) if curses else (6, True),
-    "socket_cr": (curses.COLOR_GREEN, True) if curses else (2, True),
-    "socket_co": (curses.COLOR_MAGENTA, True) if curses else (5, True),
-    "socket_kb": (curses.COLOR_BLUE, True) if curses else (4, True),
-    "cable": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "mw": (curses.COLOR_YELLOW, True) if curses else (3, True),
-    "mw_hot": (curses.COLOR_RED, True) if curses else (1, True),
-    "mw_yellow": (curses.COLOR_YELLOW, True) if curses else (3, True),
-    "mw_cyan": (curses.COLOR_CYAN, True) if curses else (6, True),
-    "mw_green": (curses.COLOR_GREEN, True) if curses else (2, True),
-    "mw_magenta": (curses.COLOR_MAGENTA, True) if curses else (5, True),
-    "mw_blue": (curses.COLOR_BLUE, True) if curses else (4, True),
-    "mw_white": (curses.COLOR_WHITE, True) if curses else (7, True),
-    "steam": (curses.COLOR_CYAN, False) if curses else (6, False),
-    "poof": (curses.COLOR_MAGENTA, True) if curses else (5, True),
-    "dim": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "star": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "tree": (curses.COLOR_GREEN, True) if curses else (2, True),
-    "tree_snow": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "snow": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "snow_fill": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "trunk": (curses.COLOR_RED, False) if curses else (1, False),
-    "hill_far": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "hill_mid": (curses.COLOR_WHITE, False) if curses else (7, False),
-    "hill_near": (curses.COLOR_WHITE, True) if curses else (7, True),
+    "title": _color_spec("YELLOW", 7, True),
+    "title2": _color_spec("CYAN", 6, False),
+    "floor": _color_spec("GREEN", 2, True),
+    "panel": _color_spec("BLUE", 4, True),
+    "socket": _color_spec("YELLOW", 3, True),
+    "socket_mm": _color_spec("YELLOW", 3, True),
+    "socket_sa": _color_spec("CYAN", 6, True),
+    "socket_cr": _color_spec("GREEN", 2, True),
+    "socket_co": _color_spec("MAGENTA", 5, True),
+    "socket_kb": _color_spec("BLUE", 4, True),
+    "cable": _color_spec("WHITE", 7, False),
+    "mw": _color_spec("YELLOW", 3, True),
+    "mw_hot": _color_spec("RED", 1, True),
+    "mw_yellow": _color_spec("YELLOW", 3, True),
+    "mw_cyan": _color_spec("CYAN", 6, True),
+    "mw_green": _color_spec("GREEN", 2, True),
+    "mw_magenta": _color_spec("MAGENTA", 5, True),
+    "mw_blue": _color_spec("BLUE", 4, True),
+    "mw_white": _color_spec("WHITE", 7, True),
+    "steam": _color_spec("CYAN", 6, False),
+    "poof": _color_spec("MAGENTA", 5, True),
+    "dim": _color_spec("WHITE", 7, False),
+    "star": _color_spec("WHITE", 7, False),
+    "tree": _color_spec("GREEN", 2, True),
+    "tree_snow": _color_spec("WHITE", 7, False),
+    "snow": _color_spec("WHITE", 7, False),
+    "snow_fill": _color_spec("WHITE", 7, False),
+    "trunk": _color_spec("RED", 1, False),
+    "hill_far": _color_spec("WHITE", 7, False),
+    "hill_mid": _color_spec("WHITE", 7, False),
+    "hill_near": _color_spec("WHITE", 7, True),
 }
 
 
-def curses_main(stdscr, get_update):
+def curses_main(stdscr, sim, poller):
     curses.curs_set(0)
     stdscr.nodelay(True)
     curses.start_color()
@@ -665,7 +734,6 @@ def curses_main(stdscr, get_update):
         curses.init_pair(i, c, -1)
         pairs[name] = curses.color_pair(i) | (curses.A_BOLD if bold else 0)
 
-    sim, poller, power = get_update.setup
     last_poll = 0.0
     while True:
         H, W = stdscr.getmaxyx()
@@ -685,7 +753,7 @@ def curses_main(stdscr, get_update):
         sim.play_w = max(20, W - 1 - min(30, max(18, W // 4)))
         sim.floor_y = H - 2
         sim.step(0.05)
-        grid = render_grid(W, H, sim, poller.state, now)
+        grid = render_grid(W, H, sim, poller.state)
         stdscr.erase()
         for y, row in enumerate(grid):
             x = 0
@@ -704,6 +772,12 @@ def curses_main(stdscr, get_update):
         time.sleep(0.05)
 
 
+SelftestState = namedtuple("SelftestState", (
+    "kw_marginal", "kw_reserved", "microwaves", "active", "sessions",
+    "tdp_w", "provider_label", "parent_source",
+))
+
+
 def selftest(args):
     """Scripted drama rendered as plain text frames — no DB, no TTY needed."""
     W, H = 120, 30
@@ -718,11 +792,16 @@ def selftest(args):
     def mk(u, s, a, psrc=None):
         mw = int(math.ceil(u * tdp * 1.2 / 1000.0)) if a and u > 0 else 0
         mw = max(1, mw) if a and u > 0 else 0
-        return {"kw_marginal": u * tdp * 1.2 / 1000.0,
-                "kw_reserved": mw * tdp * 1.2 / 1000.0,
-                "microwaves": mw, "active": a, "sessions": s,
-                "tdp_w": tdp, "provider_label": "SwissAI (CSCS, Blackwell assumed)",
-                "parent_source": psrc}
+        return SelftestState(
+            kw_marginal=u * tdp * 1.2 / 1000.0,
+            kw_reserved=mw * tdp * 1.2 / 1000.0,
+            microwaves=mw,
+            active=a,
+            sessions=s,
+            tdp_w=tdp,
+            provider_label="SwissAI (CSCS, Blackwell assumed)",
+            parent_source=psrc,
+        )._asdict()
 
     fp.add(2.0, [], {glm: mk(0.2, 1, True), kimi: mk(0, 0, False, "mattermost")})
     fp.add(4.0, [], {glm: mk(1.1, 1, True), kimi: mk(0, 0, False, "mattermost")})
@@ -739,7 +818,7 @@ def selftest(args):
             sim.apply(events, state)
             sim.step(dt)
             t += dt
-        grid = render_grid(W, H, sim, fp.state, t)
+        grid = render_grid(W, H, sim, fp.state)
         frames.append("── t=%.1fs ──\n" % t + "\n".join(
             "".join(c for c, _ in row).rstrip() for row in grid))
     print("\n\n".join(frames))
@@ -761,10 +840,4 @@ if __name__ == "__main__":
                          window_s=power.cfg.get("activity_window_s", 20.0),
                          idle_timeout_s=power.cfg.get("idle_timeout_s", 90.0))
     sim = Sim()
-
-    def get_update():
-        events, state = poller.poll()
-        return events, state
-
-    get_update.setup = (sim, poller, power)
-    curses.wrapper(curses_main, get_update)
+    curses.wrapper(curses_main, sim, poller)

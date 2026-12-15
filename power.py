@@ -14,7 +14,6 @@ Converts measured token throughput into GPU-equivalent load and watts:
 All hardware numbers are placeholders in models.yaml until real data lands.
 """
 import os
-import math
 
 import yaml
 
