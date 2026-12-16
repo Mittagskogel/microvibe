@@ -498,12 +498,13 @@ def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
         fol_bottom = base_y - trunk_h
     else:
         fol_bottom = base_y
-    for level in range(th):
-        if simple and level == 0:
-            w = 1  # narrow tip: ◢▒◣
+    n_levels = th + 1 if simple else th
+    for level in range(n_levels):
+        if simple and level == th:
+            w = 0  # tip row: ◢◣ (single point above the tree)
         else:
             w = level + 2
-        yy = fol_bottom - th + 1 + level
+        yy = fol_bottom - n_levels + 1 + level
         if yy < 2:
             break
         for dx in range(-w, w + 1):
