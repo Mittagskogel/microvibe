@@ -151,7 +151,7 @@ class Sim:
         # near trees: double the current size
         n_near = max(2, min(4, play_w // 24))
         for _ in range(n_near):
-            tx = rng.randint(16, max(17, play_w - 16))
+            tx = rng.randint(3, max(4, play_w - 8))
             th = rng.randint(8, 14)
             trunk_h = rng.randint(2, 4)
             snow = [[rng.random() < 0.35 for _ in range(2 * (lv + 2) + 1)]
@@ -161,7 +161,7 @@ class Sim:
         # mid trees: current size
         n_mid = max(2, min(5, play_w // 20))
         for _ in range(n_mid):
-            tx = rng.randint(9, max(10, play_w - 9))
+            tx = rng.randint(3, max(4, play_w - 8))
             th = rng.randint(4, 7)
             trunk_h = rng.randint(1, 2)
             snow = [[rng.random() < 0.35 for _ in range(2 * (lv + 2) + 1)]
@@ -172,8 +172,8 @@ class Sim:
         n_far = max(6, min(14, play_w // 6))
         far_spacing = max(3, play_w // n_far)
         for i in range(n_far):
-            tx = 5 + i * far_spacing + rng.randint(-1, 1)
-            tx = max(5, min(play_w - 5, tx))
+            tx = 2 + i * far_spacing + rng.randint(-1, 1)
+            tx = max(2, min(play_w - 5, tx))
             th = rng.randint(2, 3)
             snow = [[rng.random() < 0.3 for _ in range(2 * (lv + 2) + 1)]
                     for lv in range(th)]
@@ -500,14 +500,18 @@ def _draw_hills(canvas, sim, floor_y, panel_x):
 
 def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
                tree_color="tree", trunk_color="trunk", thick_trunk=False,
-               simple=False):
-    """Draw a single pine tree rooted at base_y."""
+               simple=False, clip_x=None):
+    """Draw a single pine tree rooted at base_y. Clip at clip_x if set."""
+    def _put(x, y, ch, color):
+        if clip_x is not None and x >= clip_x:
+            return
+        canvas.put(x, y, ch, color)
     if has_trunk:
         for ty in range(trunk_h):
-            canvas.put(tx, base_y - ty, "┤" if ty == trunk_h - 1 else "║", trunk_color)
+            _put(tx, base_y - ty, "┤" if ty == trunk_h - 1 else "║", trunk_color)
             if thick_trunk:
-                canvas.put(tx - 1, base_y - ty, "║", trunk_color)
-                canvas.put(tx + 1, base_y - ty, "║", trunk_color)
+                _put(tx - 1, base_y - ty, "║", trunk_color)
+                _put(tx + 1, base_y - ty, "║", trunk_color)
         fol_bottom = base_y - trunk_h
     else:
         fol_bottom = base_y
@@ -518,50 +522,51 @@ def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
             break
         for dx in range(-w, w + 1):
             if not simple and level == th - 1 and dx == 0:
-                canvas.put(tx + dx, yy, "▲", tree_color)
+                _put(tx + dx, yy, "▲", tree_color)
             elif abs(dx) == w:
                 if simple:
-                    canvas.put(tx + dx, yy, "◢" if dx < 0 else "◣", tree_color)
+                    _put(tx + dx, yy, "◢" if dx < 0 else "◣", tree_color)
                 else:
-                    canvas.put(tx + dx, yy, "/" if dx < 0 else "\\", tree_color)
+                    _put(tx + dx, yy, "/" if dx < 0 else "\\", tree_color)
             elif simple:
-                canvas.put(tx + dx, yy, "▒", tree_color)
+                _put(tx + dx, yy, "▒", tree_color)
             elif snow[level][dx + w]:
-                canvas.put(tx + dx, yy, "·", "tree_snow")
+                _put(tx + dx, yy, "·", "tree_snow")
             else:
-                canvas.put(tx + dx, yy, "▒", tree_color)
+                _put(tx + dx, yy, "▒", tree_color)
     if simple and th > 0:
-        # tip row above the tree: ◢◣
+        # tip row above the tree: ◢▒◣
         tip_y = fol_bottom - th
         if tip_y >= 2:
-            canvas.put(tx - 1, tip_y, "◢", tree_color)
-            canvas.put(tx, tip_y, "▒", tree_color)
-            canvas.put(tx + 1, tip_y, "◣", tree_color)
+            _put(tx - 1, tip_y, "◢", tree_color)
+            _put(tx, tip_y, "▒", tree_color)
+            _put(tx + 1, tip_y, "◣", tree_color)
     elif th > 0:
-        canvas.put(tx, fol_bottom - th, "✧", "snow")
+        _put(tx, fol_bottom - th, "✧", "snow")
 
 
-def _draw_trees(canvas, sim, floor_y):
+def _draw_trees(canvas, sim, floor_y, panel_x=None):
     # Far trees: tiny, no trunks, on far hill (layer 0 = ░), darkest
     far_profile = sim.hill_layers[0][0] if sim.hill_layers else None
     for tx, th, snow in sim.far_trees:
         base_y = far_profile[tx] if far_profile and tx < len(far_profile) else floor_y - 18
         _draw_tree(canvas, tx, th, 0, snow, base_y, has_trunk=False,
-                   tree_color="tree_far", simple=True)
+                   tree_color="tree_far", simple=True, clip_x=panel_x)
 
     # Mid trees: current size, on mid hill (layer 1 = ▒), medium
     mid_profile = sim.hill_layers[1][0] if len(sim.hill_layers) > 1 else None
     for tx, th, trunk_h, snow in sim.mid_trees:
         base_y = mid_profile[tx] if mid_profile and tx < len(mid_profile) else floor_y - 12
         _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
-                   tree_color="tree_mid", trunk_color="trunk_mid")
+                   tree_color="tree_mid", trunk_color="trunk_mid", clip_x=panel_x)
 
     # Near trees: large, on near hill (layer 2 = ▓), brightest
     near_profile = sim.hill_layers[2][0] if len(sim.hill_layers) > 2 else None
     for tx, th, trunk_h, snow in sim.trees:
         base_y = near_profile[tx] if near_profile and tx < len(near_profile) else floor_y - 6
         _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
-                   tree_color="tree", trunk_color="trunk", thick_trunk=True)
+                   tree_color="tree", trunk_color="trunk", thick_trunk=True,
+                   clip_x=panel_x)
 
 
 def _draw_snowflakes(canvas, sim, floor_y, panel_x, snow_hl_map=None):
@@ -589,7 +594,7 @@ def _snow_column_rows(depth, empty_top=None, fraction_at_bottom=False):
     return solid_rows + [top] if top is not None else solid_rows
 
 
-def _draw_ground_snow(canvas, sim, floor_y, panel_x):
+def _draw_ground_snow(canvas, sim, floor_y, panel_x, snow_hl_map=None):
     # ▁▂▃▄▅▆▇█ = U+2581..U+2588, fractional fill per row.
     for x in range(panel_x):
         gh = sim.ground_h[x]
@@ -602,7 +607,13 @@ def _draw_ground_snow(canvas, sim, floor_y, panel_x):
             for dy, ch in enumerate(reversed(rows)):
                 yy = sy + dy
                 if dy == 0 or (yy <= gy and yy < canvas.H - 1):
-                    canvas.put(x, yy, ch, "snow")
+                    # Match background to hill backdrop at this position
+                    color = "snow"
+                    if snow_hl_map:
+                        existing = canvas.get(x, yy)
+                        if existing[0] in snow_hl_map:
+                            color = snow_hl_map[existing[0]]
+                    canvas.put(x, yy, ch, color)
 
 
 def _outlet_groups(state):
@@ -769,9 +780,9 @@ def render_grid(W, H, sim, state, snow_hl_map=None):
     sim._ensure_scenery(W, H, floor_y, panel_x)
     _draw_stars(canvas, sim)
     _draw_hills(canvas, sim, floor_y, panel_x)
-    _draw_trees(canvas, sim, floor_y)
+    _draw_trees(canvas, sim, floor_y, panel_x)
     _draw_snowflakes(canvas, sim, floor_y, panel_x, snow_hl_map)
-    _draw_ground_snow(canvas, sim, floor_y, panel_x)
+    _draw_ground_snow(canvas, sim, floor_y, panel_x, snow_hl_map)
     socket_of = _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w)
     _draw_cables(canvas, sim, socket_of, panel_x)
     _draw_microwaves(canvas, sim, state)
