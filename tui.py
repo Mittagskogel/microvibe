@@ -560,11 +560,13 @@ def _draw_trees(canvas, sim, floor_y):
                    tree_color="tree", trunk_color="trunk", thick_trunk=True)
 
 
-def _draw_snowflakes(canvas, sim, floor_y, panel_x):
+def _draw_snowflakes(canvas, sim, floor_y, panel_x, snow_hl_map=None):
     for s in sim.snowflakes:
         if 0 <= int(s.x) < panel_x and 0 <= int(s.y) < floor_y:
             existing = canvas.get(s.x, s.y)
-            if existing[0] in ('░', '▒', '▓'):
+            if snow_hl_map and existing[0] in snow_hl_map:
+                canvas.put(s.x, s.y, s.ch, snow_hl_map[existing[0]])
+            elif existing[0] in ('░', '▒', '▓'):
                 canvas.put(s.x, s.y, s.ch, "snow_hl")
             else:
                 canvas.put(s.x, s.y, s.ch, "snow")
@@ -756,7 +758,7 @@ def _draw_header(canvas, state):
                     % provs[:max(0, canvas.W - 62)], "dim")
 
 
-def render_grid(W, H, sim, state):
+def render_grid(W, H, sim, state, snow_hl_map=None):
     canvas = _Canvas(W, H)
     floor_y = min(sim.floor_y, H - 2)
     panel_w = min(30, max(18, W // 4))
@@ -766,7 +768,7 @@ def render_grid(W, H, sim, state):
     _draw_stars(canvas, sim)
     _draw_hills(canvas, sim, floor_y, panel_x)
     _draw_trees(canvas, sim, floor_y)
-    _draw_snowflakes(canvas, sim, floor_y, panel_x)
+    _draw_snowflakes(canvas, sim, floor_y, panel_x, snow_hl_map)
     _draw_ground_snow(canvas, sim, floor_y, panel_x)
     socket_of = _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w)
     _draw_cables(canvas, sim, socket_of, panel_x)
@@ -857,6 +859,23 @@ def curses_main(stdscr, sim, poller):
         curses.init_pair(i, c, bg)
         pairs[name] = curses.color_pair(i) | (curses.A_BOLD if bold else 0)
 
+    # Define gray-scale colors for snowflake-over-hill backgrounds.
+    # Hill dither chars: ░≈25%, ▒≈50%, ▓≈75% white coverage.
+    # init_color(id, r, g, b) uses 0–1000 range.
+    snow_hl_map = {}  # hill_char -> color name for snowflake
+    if curses.can_change_color():
+        gray_specs = [
+            ("snow_hl_far",  8, 250, 250, 250),   # ░ light gray
+            ("snow_hl_mid",  9, 500, 500, 500),   # ▒ medium gray
+            ("snow_hl_near", 10, 750, 750, 750),  # ▓ near-white gray
+        ]
+        base_pair = len(pairs) + 1
+        for idx, (name, cid, r, g, b) in enumerate(gray_specs):
+            curses.init_color(cid, r, g, b)
+            curses.init_pair(base_pair + idx, curses.COLOR_CYAN, cid)
+            pairs[name] = curses.color_pair(base_pair + idx)
+        snow_hl_map = {"░": "snow_hl_far", "▒": "snow_hl_mid", "▓": "snow_hl_near"}
+
     last_poll = 0.0
     while True:
         H, W = stdscr.getmaxyx()
@@ -876,7 +895,7 @@ def curses_main(stdscr, sim, poller):
         sim.play_w = max(20, W - 1 - min(30, max(18, W // 4)))
         sim.floor_y = H - 2
         sim.step(0.05)
-        grid = render_grid(W, H, sim, poller.state)
+        grid = render_grid(W, H, sim, poller.state, snow_hl_map)
         stdscr.erase()
         for y, row in enumerate(grid):
             x = 0
