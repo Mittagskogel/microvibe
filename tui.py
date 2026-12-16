@@ -837,7 +837,7 @@ COLOR_MAP = {
     "tree_far": _color_spec("BLUE", 4, False),     # far: dark blue-green
     "tree_snow": _color_spec("WHITE", 7, False),
     "snow": _color_spec("WHITE", 7, False),
-    "snow_hl": _color_spec("CYAN", 6, True, "WHITE", 7),  # cyan flake on white hill bg
+    "snow_hl": _color_spec("CYAN", 6, False, "WHITE", 7),  # cyan flake on white hill bg
     "snow_fill": _color_spec("WHITE", 7, False),
     "trunk": _color_spec("RED", 1, False),         # near: brown (dim red)
     "trunk_mid": _color_spec("RED", 1, False),     # mid: same brown
