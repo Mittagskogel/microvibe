@@ -466,6 +466,12 @@ class _Canvas:
         if 0 <= xi < self.W and 0 <= yi < self.H:
             self.grid[yi][xi] = (ch, color)
 
+    def get(self, x, y):
+        xi, yi = int(round(x)), int(round(y))
+        if 0 <= xi < self.W and 0 <= yi < self.H:
+            return self.grid[yi][xi]
+        return (" ", None)
+
     def put_text(self, x, y, s, color=None):
         for k, ch in enumerate(s):
             if x + k < self.W:
@@ -483,6 +489,9 @@ def _draw_hills(canvas, sim, floor_y, panel_x):
             y = profile[x]
             if 2 <= y < floor_y - 3:
                 canvas.put(x, y, ch, color)
+                # fill from surface down to floor_y
+                for fy in range(y + 1, floor_y - 3):
+                    canvas.put(x, fy, ch, color)
 
 
 def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
@@ -554,7 +563,11 @@ def _draw_trees(canvas, sim, floor_y):
 def _draw_snowflakes(canvas, sim, floor_y, panel_x):
     for s in sim.snowflakes:
         if 0 <= int(s.x) < panel_x and 0 <= int(s.y) < floor_y:
-            canvas.put(s.x, s.y, s.ch, "snow")
+            existing = canvas.get(s.x, s.y)
+            if existing[0] in ('░', '▒', '▓'):
+                canvas.put(s.x, s.y, s.ch, "snow_hl")
+            else:
+                canvas.put(s.x, s.y, s.ch, "snow")
 
 
 def _snow_column_rows(depth, empty_top=None, fraction_at_bottom=False):
@@ -820,6 +833,7 @@ COLOR_MAP = {
     "tree_far": _color_spec("BLUE", 4, False),     # far: dark blue-green
     "tree_snow": _color_spec("WHITE", 7, False),
     "snow": _color_spec("WHITE", 7, False),
+    "snow_hl": _color_spec("WHITE", 7, True),    # bright: snowflakes over hills
     "snow_fill": _color_spec("WHITE", 7, False),
     "trunk": _color_spec("RED", 1, False),         # near: brown (dim red)
     "trunk_mid": _color_spec("RED", 1, False),     # mid: same brown
