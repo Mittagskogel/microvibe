@@ -151,7 +151,7 @@ class Sim:
         # near trees: double the current size
         n_near = max(2, min(4, play_w // 24))
         for _ in range(n_near):
-            tx = rng.randint(3, max(4, play_w - 8))
+            tx = rng.randint(16, max(17, play_w - 16))
             th = rng.randint(8, 14)
             trunk_h = rng.randint(2, 4)
             snow = [[rng.random() < 0.35 for _ in range(2 * (lv + 2) + 1)]
@@ -161,7 +161,7 @@ class Sim:
         # mid trees: current size
         n_mid = max(2, min(5, play_w // 20))
         for _ in range(n_mid):
-            tx = rng.randint(3, max(4, play_w - 8))
+            tx = rng.randint(9, max(10, play_w - 9))
             th = rng.randint(4, 7)
             trunk_h = rng.randint(1, 2)
             snow = [[rng.random() < 0.35 for _ in range(2 * (lv + 2) + 1)]
@@ -172,8 +172,8 @@ class Sim:
         n_far = max(6, min(14, play_w // 6))
         far_spacing = max(3, play_w // n_far)
         for i in range(n_far):
-            tx = 2 + i * far_spacing + rng.randint(-1, 1)
-            tx = max(2, min(play_w - 5, tx))
+            tx = 5 + i * far_spacing + rng.randint(-1, 1)
+            tx = max(5, min(play_w - 5, tx))
             th = rng.randint(2, 3)
             snow = [[rng.random() < 0.3 for _ in range(2 * (lv + 2) + 1)]
                     for lv in range(th)]
@@ -487,11 +487,15 @@ def _draw_hills(canvas, sim, floor_y, panel_x):
     for profile, ch, color in sim.hill_layers:
         for x in range(panel_x):
             y = profile[x]
-            if 2 <= y < floor_y - 3:
+            if 2 <= y < floor_y:
                 canvas.put(x, y, ch, color)
-                # fill from surface down to floor_y
-                for fy in range(y + 1, floor_y - 3):
+                # fill from surface down to ground level
+                for fy in range(y + 1, floor_y):
                     canvas.put(x, fy, ch, color)
+    # fill below the ground with white (snow base)
+    for x in range(panel_x):
+        for fy in range(floor_y, canvas.H):
+            canvas.put(x, fy, "█", "snow_fill")
 
 
 def _draw_tree(canvas, tx, th, trunk_h, snow, base_y, has_trunk=True,
