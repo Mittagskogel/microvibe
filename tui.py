@@ -798,10 +798,14 @@ def short_model(model):
     return m
 
 
-def _color_spec(curses_name, fallback, bold):
-    """Build one curses/no-curses color-map entry."""
+def _color_spec(curses_name, fallback, bold, bg_name=None, bg_fallback=None):
+    """Build one curses/no-curses color-map entry with optional background."""
     color = getattr(curses, "COLOR_" + curses_name) if curses else fallback
-    return color, bold
+    if bg_name:
+        bg = getattr(curses, "COLOR_" + bg_name) if curses else (bg_fallback or -1)
+    else:
+        bg = -1
+    return color, bold, bg
 
 
 COLOR_MAP = {
@@ -833,7 +837,7 @@ COLOR_MAP = {
     "tree_far": _color_spec("BLUE", 4, False),     # far: dark blue-green
     "tree_snow": _color_spec("WHITE", 7, False),
     "snow": _color_spec("WHITE", 7, False),
-    "snow_hl": _color_spec("WHITE", 7, True),    # bright: snowflakes over hills
+    "snow_hl": _color_spec("CYAN", 6, True, "WHITE", 7),  # cyan flake on white hill bg
     "snow_fill": _color_spec("WHITE", 7, False),
     "trunk": _color_spec("RED", 1, False),         # near: brown (dim red)
     "trunk_mid": _color_spec("RED", 1, False),     # mid: same brown
@@ -849,8 +853,8 @@ def curses_main(stdscr, sim, poller):
     curses.start_color()
     curses.use_default_colors()
     pairs = {}
-    for i, (name, (c, bold)) in enumerate(COLOR_MAP.items(), 1):
-        curses.init_pair(i, c, -1)
+    for i, (name, (c, bold, bg)) in enumerate(COLOR_MAP.items(), 1):
+        curses.init_pair(i, c, bg)
         pairs[name] = curses.color_pair(i) | (curses.A_BOLD if bold else 0)
 
     last_poll = 0.0
