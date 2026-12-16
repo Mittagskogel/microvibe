@@ -566,8 +566,6 @@ def _draw_snowflakes(canvas, sim, floor_y, panel_x, snow_hl_map=None):
             existing = canvas.get(s.x, s.y)
             if snow_hl_map and existing[0] in snow_hl_map:
                 canvas.put(s.x, s.y, s.ch, snow_hl_map[existing[0]])
-            elif existing[0] in ('░', '▒', '▓'):
-                canvas.put(s.x, s.y, s.ch, "snow_hl")
             else:
                 canvas.put(s.x, s.y, s.ch, "snow")
 
@@ -839,7 +837,6 @@ COLOR_MAP = {
     "tree_far": _color_spec("BLUE", 4, False),     # far: dark blue-green
     "tree_snow": _color_spec("WHITE", 7, False),
     "snow": _color_spec("WHITE", 7, False),
-    "snow_hl": _color_spec("CYAN", 6, False, "WHITE", 7),  # cyan flake on white hill bg
     "snow_fill": _color_spec("WHITE", 7, False),
     "trunk": _color_spec("RED", 1, False),         # near: brown (dim red)
     "trunk_mid": _color_spec("RED", 1, False),     # mid: same brown
@@ -861,18 +858,19 @@ def curses_main(stdscr, sim, poller):
 
     # Define gray-scale colors for snowflake-over-hill backgrounds.
     # Hill dither chars: ░≈25%, ▒≈50%, ▓≈75% white coverage.
+    # Use color IDs 16+ to avoid conflict with bold/bright variants (8-15).
     # init_color(id, r, g, b) uses 0–1000 range.
     snow_hl_map = {}  # hill_char -> color name for snowflake
     if curses.can_change_color():
         gray_specs = [
-            ("snow_hl_far",  8, 250, 250, 250),   # ░ light gray
-            ("snow_hl_mid",  9, 500, 500, 500),   # ▒ medium gray
-            ("snow_hl_near", 10, 750, 750, 750),  # ▓ near-white gray
+            ("snow_hl_far",  16, 250, 250, 250),   # ░ light gray
+            ("snow_hl_mid",  17, 500, 500, 500),   # ▒ medium gray
+            ("snow_hl_near", 18, 750, 750, 750),  # ▓ near-white gray
         ]
         base_pair = len(pairs) + 1
         for idx, (name, cid, r, g, b) in enumerate(gray_specs):
             curses.init_color(cid, r, g, b)
-            curses.init_pair(base_pair + idx, curses.COLOR_CYAN, cid)
+            curses.init_pair(base_pair + idx, curses.COLOR_WHITE, cid)
             pairs[name] = curses.color_pair(base_pair + idx)
         snow_hl_map = {"░": "snow_hl_far", "▒": "snow_hl_mid", "▓": "snow_hl_near"}
 
