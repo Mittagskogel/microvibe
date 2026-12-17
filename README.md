@@ -6,11 +6,14 @@ serving GPU).
 
 Solid-body (box2D-lite) physics: microwaves drop in from the top when an
 agent's load spins up, bounce, stack, and dangle catenary cables to an
-outlet rack on the right, grouped by agent and model. When an agent
-finishes, its microwaves poof into particles. A recently-active agent
-keeps one keep-alive microwave for `idle_timeout_s`, then unplugs. Only
-*live* token flow counts — historical usage is baseline, never replayed,
-so a freshly opened display starts empty and fills as agents work.
+outlet rack on the right. The rack lists one line per working **agent**
+(`⚡title  kW T`), a dim blurb underneath saying what it is up to, and
+each **subagent** indented below its parent on a `└` branch with its own
+blurb; a dotted rule separates agents. When an agent finishes, its
+microwaves poof into particles. A recently-active agent keeps one
+keep-alive microwave for `idle_timeout_s`, then unplugs. Only *live* token
+flow counts — historical usage is baseline, never replayed, so a freshly
+opened display starts empty and fills as agents work.
 
 ## Watch it
 
@@ -24,8 +27,10 @@ python3 ~/.hermes/microwaves/tui.py --selftest   # scripted demo, no DB
 
 Data comes from Hermes' own bookkeeping in `~/.hermes/state.db`:
 `session_model_usage` (token deltas per session/model, polled every 2 s)
-and `sessions.started_at/ended_at` (agent on/off events). Groups are
-`(agent_source, model)` pairs — `mattermost`, `subagent`, `cron`, …
+and `sessions.started_at/ended_at` (agent on/off events). Power state is
+keyed by `(agent_source, model)` pairs — `mattermost`, `subagent`, `cron`,
+… — while the outlet rack is laid out from the poller's `agents` list
+(one card per live session, subagents nested under their parent).
 
 Per model, from `models.yaml`:
 

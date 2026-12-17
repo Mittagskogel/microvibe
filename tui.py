@@ -15,7 +15,7 @@ import os
 import random
 import sys
 import time
-from collections import defaultdict, namedtuple
+from collections import namedtuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -616,45 +616,118 @@ def _draw_ground_snow(canvas, sim, floor_y, panel_x, snow_hl_map=None):
                     canvas.put(x, yy, ch, color)
 
 
-def _outlet_groups(state):
-    """Group sockets by source, nesting subagents under their parent."""
-    sources_order = []
-    own_groups = defaultdict(list)
-    subagent_groups = defaultdict(list)
+def _clip(s, n):
+    """Truncate `s` to `n` cells, marking the cut with an ellipsis."""
+    if n <= 0:
+        return ""
+    if len(s) <= n:
+        return s
+    if n == 1:
+        return "…"
+    return s[:n - 1] + "…"
+
+
+def _panel_entry(width, prefix_len, title, kw):
+    """Return (title, pad, kw_field) summing to exactly `width` cells.
+
+    The kW column is %4.1f plus a 'T' rate tag, flush against the right
+    border; the title eats whatever is left and is ellipsised when short.
+    """
+    kw_field = "%4.1fT" % kw
+    room = width - prefix_len - len(kw_field)
+    title = _clip(title, max(0, room - 1))       # keep >= 1 blank gap
+    pad = " " * max(0, width - prefix_len - len(title) - len(kw_field))
+    return title, pad, kw_field
+
+
+def _agent_card(ag, children=None):
+    """Normalize one poller.agents entry (agent or subagent) for drawing."""
+    return {
+        "source": ag.get("color_key") or ag.get("source") or "?",
+        "model": ag.get("model") or "?",
+        "title": ag.get("title") or short_model(ag.get("model") or "?"),
+        "blurb": ag.get("blurb") or "",
+        "kw": float(ag.get("kw") or 0.0),
+        "active": bool(ag.get("active", True)),
+        "children": [_agent_card(ch) for ch in (children or ())],
+    }
+
+
+def _agents_from_state(state):
+    """Synthesize agent cards from raw state groups.
+
+    Used when poller.agents is missing (or omits a group that still has
+    boxes on the floor) so no group loses its cable anchor.
+    """
+    agents, by_source = [], {}
     for group in sorted(state):
         st = state[group]
-        source = group[0]
-        if source == "subagent":
-            psrc = st.get("parent_source") or "agent"
-            subagent_groups[psrc].append((group, st))
+        if group[0] == "subagent":
+            continue
+        card = {
+            "source": group[0],
+            "model": group[1],
+            "title": short_model(group[1]),
+            "blurb": "",
+            "kw": st.get("kw_marginal", 0.0),
+            "active": st.get("active", False),
+            "children": [],
+        }
+        agents.append(card)
+        by_source.setdefault(group[0], card)
+    for group in sorted(state):
+        st = state[group]
+        if group[0] != "subagent":
+            continue
+        child = {
+            "source": group[0],
+            "model": group[1],
+            "title": short_model(group[1]),
+            "blurb": "",
+            "kw": st.get("kw_marginal", 0.0),
+            "active": st.get("active", False),
+            "children": [],
+        }
+        parent = by_source.get(st.get("parent_source"))
+        if parent is None:
+            agents.append(child)            # orphan subagent: own top-level card
         else:
-            own_groups[source].append((group, st))
-    all_sources = sorted(set(list(own_groups.keys()) + list(subagent_groups.keys())))
-    for src in all_sources:
-        sources_order.append((src, own_groups.get(src, []), subagent_groups.get(src, [])))
-    return sources_order
+            parent["children"].append(child)
+    return agents
 
 
-def _draw_socket_entries(canvas, entries, row, floor_y, panel_x, panel_w, nested=False):
-    socket_of = {}
-    for group, st in entries:
-        if row >= floor_y - 2:
-            canvas.put_text(panel_x + 1, row, "…", "panel")
-            break
-        if nested:
-            short = short_model(group[1])[:panel_w - 14]
-            line = "  └⚡%-*s%4.1f" % (panel_w - 14, short, st["kw_marginal"])
-        else:
-            short = short_model(group[1])[:panel_w - 11]
-            line = "⚡%-*s%4.1f" % (panel_w - 11, short, st["kw_marginal"])
-        scol = SOCKET_COLORS.get(group[0], "socket")
-        canvas.put_text(panel_x + 1, row, line, scol if st["microwaves"] else "panel")
-        socket_of[group] = (panel_x, row)
-        row += 1
-    return socket_of, row
+def _outlet_rows(state, agents, separators=True):
+    """Flatten agents (+ children) into the panel's line plan.
+
+    Rows: agent head, dim blurb, one tree row per child (+ its blurb),
+    and a dotted separator between agents when `separators` is set.
+    """
+    cards = [_agent_card(ag, ag.get("children")) for ag in (agents or ()) if ag]
+    covered = set()
+    for card in cards:
+        covered.add((card["source"], card["model"]))
+        covered.update((ch["source"], ch["model"]) for ch in card["children"])
+    missing = {g: st for g, st in state.items() if g not in covered}
+    if missing:
+        cards.extend(_agents_from_state(missing))
+
+    rows = []
+    for i, card in enumerate(cards):
+        rows.append({"kind": "agent", "card": card,
+                     "group": (card["source"], card["model"])})
+        if card["blurb"]:
+            rows.append({"kind": "blurb", "text": card["blurb"], "indent": 2})
+        for child in card["children"]:
+            rows.append({"kind": "child", "card": child,
+                         "group": (child["source"], child["model"])})
+            if child["blurb"]:
+                rows.append({"kind": "blurb", "text": child["blurb"], "indent": 4})
+        if separators and i < len(cards) - 1:
+            rows.append({"kind": "sep"})
+    return rows
 
 
-def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w):
+def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents=None):
     # Floor line under the outlet panel.
     for x in range(panel_x, canvas.W):
         canvas.put(x, floor_y, "═", "floor")
@@ -667,20 +740,52 @@ def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w):
         canvas.put(canvas.W - 1, y, "║", "panel")
     canvas.put_text(panel_x + 2, 2, " OUTLETS ", "panel")
 
-    socket_of = {}
+    x0 = panel_x + 1
+    width = max(4, panel_w - 2)
     row = 4
-    for src, entries, children in _outlet_groups(state):
-        if row >= floor_y - 2:
-            canvas.put_text(panel_x + 1, row, "…", "panel")
-            break
-        canvas.put_text(panel_x + 1, row, src[:panel_w - 2], "panel")
+    limit = floor_y - 2                        # first row reserved for '…'
+    rows = _outlet_rows(state, agents)
+    if limit >= 4 and len(rows) > limit - row:  # tight: shed separators first
+        rows = _outlet_rows(state, agents, separators=False)
+
+    socket_of = {}
+    for idx, spec in enumerate(rows):
+        kind = spec["kind"]
+        if kind == "blurb":
+            if row >= limit:                   # blurb is optional filler
+                continue
+            indent = spec["indent"]
+            canvas.put_text(x0, row, " " * indent
+                            + _clip(spec["text"], width - indent), "dim")
+        else:
+            if row >= limit:
+                canvas.put_text(x0, limit, "…", "panel")
+                # Groups past the fold still get an anchor so their
+                # microwaves keep a cable instead of floating loose.
+                for rest in rows[idx:]:
+                    if "group" in rest:
+                        socket_of.setdefault(rest["group"], (panel_x, limit))
+                break
+            if kind == "sep":
+                dots = " ".join("·" for _ in range(max(1, (width + 1) // 2)))
+                canvas.put_text(x0, row, dots, "panel")
+            else:
+                card = spec["card"]
+                color = SOCKET_COLORS.get(card["source"], "socket")
+                if not card["active"]:
+                    color = "dim"
+                if kind == "agent":
+                    icon_x, prefix_len = x0, 1
+                else:                            # child: recliner branch
+                    canvas.put_text(x0, row, " └ ", "panel")
+                    icon_x = x0 + 3
+                    prefix_len = 4
+                canvas.put_text(icon_x, row, "⚡", color)
+                title, pad, kw_field = _panel_entry(
+                    width, prefix_len, card["title"], card["kw"])
+                canvas.put_text(icon_x + 1, row, title + pad + kw_field, color)
+                socket_of.setdefault(spec["group"], (panel_x, row))
         row += 1
-        own_sockets, row = _draw_socket_entries(
-            canvas, entries, row, floor_y, panel_x, panel_w)
-        socket_of.update(own_sockets)
-        child_sockets, row = _draw_socket_entries(
-            canvas, children, row, floor_y, panel_x, panel_w, nested=True)
-        socket_of.update(child_sockets)
     return socket_of
 
 
@@ -771,7 +876,7 @@ def _draw_header(canvas, state):
                     % provs[:max(0, canvas.W - 62)], "dim")
 
 
-def render_grid(W, H, sim, state, snow_hl_map=None):
+def render_grid(W, H, sim, state, snow_hl_map=None, agents=None):
     canvas = _Canvas(W, H)
     floor_y = min(sim.floor_y, H - 2)
     panel_w = min(30, max(18, W // 4))
@@ -783,7 +888,7 @@ def render_grid(W, H, sim, state, snow_hl_map=None):
     _draw_trees(canvas, sim, floor_y, panel_x)
     _draw_snowflakes(canvas, sim, floor_y, panel_x, snow_hl_map)
     _draw_ground_snow(canvas, sim, floor_y, panel_x, snow_hl_map)
-    socket_of = _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w)
+    socket_of = _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents)
     _draw_cables(canvas, sim, socket_of, panel_x)
     _draw_microwaves(canvas, sim, state)
     _draw_particles(canvas, sim)
@@ -908,7 +1013,8 @@ def curses_main(stdscr, sim, poller):
         sim.play_w = max(20, W - 1 - min(30, max(18, W // 4)))
         sim.floor_y = H - 2
         sim.step(0.05)
-        grid = render_grid(W, H, sim, poller.state, snow_hl_map)
+        grid = render_grid(W, H, sim, poller.state, snow_hl_map,
+                           getattr(poller, "agents", None))
         stdscr.erase()
         for y, row in enumerate(grid):
             x = 0
@@ -932,6 +1038,48 @@ SelftestState = namedtuple("SelftestState", (
     "tdp_w", "provider_label", "parent_source",
 ))
 
+# Panel copy for the fake poller.agents tree (titles <=28ch, blurbs <=42ch).
+AGENT_TEXT = {
+    ("mattermost", "RCP-AIaaS/zai-org/GLM-5.3-Flash"):
+        ("mittkog · #power", "drafting the weekly power digest"),
+    ("cron", "RCP-AIaaS/zai-org/GLM-5.2"):
+        ("arxiv sweep nightly", "scanning 42 papers for the digest"),
+    ("subagent", "RCP-AIaaS/moonshotai/Kimi-K3.1-Pro"):
+        ("Kimi · tui review", "checking the outlet panel rewrite"),
+    ("subagent", "RCP-AIaaS/Qwen/Qwen3.6-35B-A3B"):
+        ("Qwen · TDP audit", "verifying models.yaml numbers"),
+}
+
+
+def selftest_agents(state):
+    """Shape scope of the fake state like usage.py's poller.agents."""
+    def mkcard(group, st):
+        title, blurb = AGENT_TEXT.get(group, (short_model(group[1]), ""))
+        return {
+            "session_id": "sess-" + group[1].rsplit("/", 1)[-1].lower(),
+            "source": group[0], "model": group[1], "title": title,
+            "blurb": blurb, "kw": st["kw_marginal"],
+            "microwaves": st["microwaves"], "active": st["active"],
+            "color_key": group[0], "children": [],
+        }
+
+    agents, by_source = [], {}
+    for group, st in sorted(state.items()):
+        if group[0] != "subagent":
+            card = mkcard(group, st)
+            agents.append(card)
+            by_source.setdefault(group[0], card)
+    for group, st in sorted(state.items()):
+        if group[0] != "subagent":
+            continue
+        child = mkcard(group, st)
+        parent = by_source.get(st.get("parent_source"))
+        if parent is None:
+            agents.append(child)
+        else:
+            parent["children"].append(child)
+    return agents
+
 
 def selftest(args):
     """Scripted drama rendered as plain text frames — no DB, no TTY needed."""
@@ -942,6 +1090,8 @@ def selftest(args):
     fp = FakePoller()
     glm = ("mattermost", "RCP-AIaaS/zai-org/GLM-5.3-Flash")
     kimi = ("subagent", "RCP-AIaaS/moonshotai/Kimi-K3.1-Pro")
+    sweep = ("cron", "RCP-AIaaS/zai-org/GLM-5.2")
+    qwen = ("subagent", "RCP-AIaaS/Qwen/Qwen3.6-35B-A3B")
     tdp = 1200.0
 
     def mk(u, s, a, psrc=None):
@@ -958,12 +1108,21 @@ def selftest(args):
             parent_source=psrc,
         )._asdict()
 
-    fp.add(2.0, [], {glm: mk(0.2, 1, True), kimi: mk(0, 0, False, "mattermost")})
-    fp.add(4.0, [], {glm: mk(1.1, 1, True), kimi: mk(0, 0, False, "mattermost")})
-    fp.add(6.0, [], {glm: mk(1.3, 1, True), kimi: mk(0.6, 1, True, "mattermost")})
-    fp.add(8.0, [], {glm: mk(1.3, 1, True), kimi: mk(2.4, 1, True, "mattermost")})
-    fp.add(11.0, [("poof", kimi)], {glm: mk(0.4, 1, True), kimi: mk(0, 0, False, "mattermost")})
-    fp.add(14.0, [], {glm: mk(0.1, 1, True), kimi: mk(0, 0, False, "mattermost")})
+    def frame(g_u, g_a, k_u, k_a, s_u, s_a, q_u, q_a, evs=()):
+        return list(evs), {
+            glm: mk(g_u, 1, g_a),
+            kimi: mk(k_u, 1, k_a, "mattermost"),
+            sweep: mk(s_u, 1, s_a),
+            qwen: mk(q_u, 1, q_a, "cron"),
+        }
+
+    fp.add(2.0, *frame(0.2, True, 0, False, 0.4, True, 0, False))
+    fp.add(5.0, *frame(1.1, True, 0, False, 0.6, True, 0, False))
+    fp.add(7.0, *frame(1.3, True, 0.6, True, 0.7, True, 0, False))
+    fp.add(9.0, *frame(1.3, True, 2.4, True, 0.9, True, 0.5, True))
+    fp.add(12.0, *frame(0.4, True, 0, False, 0.2, True, 0, False,
+                        [("poof", kimi), ("poof", qwen)]))
+    fp.add(15.0, *frame(0.1, True, 0, False, 0, False, 0, False))
 
     t, dt = 0.0, 0.05
     frames = []
@@ -973,7 +1132,7 @@ def selftest(args):
             sim.apply(events, state)
             sim.step(dt)
             t += dt
-        grid = render_grid(W, H, sim, fp.state)
+        grid = render_grid(W, H, sim, fp.state, None, selftest_agents(fp.state))
         frames.append("── t=%.1fs ──\n" % t + "\n".join(
             "".join(c for c, _ in row).rstrip() for row in grid))
     print("\n\n".join(frames))
