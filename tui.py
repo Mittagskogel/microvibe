@@ -118,14 +118,9 @@ class Sim:
         rng = random.Random(42)  # deterministic scenery
         play_w = panel_x - 1
 
-        # ground heightmap: smooth hills via sum of sines, ±1 row
-        # Negative gh = ground rises above floor_y; positive = dips below
-        self.ground_h = []
-        for x in range(panel_x):
-            h = (0.6 * math.sin(x * 0.07 + 0.3)
-                 + 0.3 * math.sin(x * 0.13 + 1.5)
-                 + 0.15 * math.sin(x * 0.23 + 3.0))
-            self.ground_h.append(max(-2, min(1, round(h * 1.0))))
+        # ground heightmap: flat physical floor — the snow simulation
+        # builds up the topography over time.
+        self.ground_h = [0] * panel_x
 
         # background hill layers (far → near: far=highest on screen, near=lowest)
         self.hill_layers = []
