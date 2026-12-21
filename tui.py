@@ -444,13 +444,21 @@ SOURCE_COLORS = {
     "compute":    "mw_magenta",
     "kanban":     "mw_blue",
 }
-SOCKET_COLORS = {
-    "mattermost": "socket_mm",
-    "subagent":   "socket_sa",
-    "cron":       "socket_cr",
-    "compute":    "socket_co",
-    "kanban":     "socket_kb",
-}
+HOT_KW = 2.0        # kW above which a group's microwaves glow red
+
+
+def panel_width(W):
+    """The one OUTLETS-width rule: the sidebar takes ~20% of the window.
+
+    Clamped so the fixed 6-cell power column (%4.1fkW), the 1-cell icon
+    and a few title cells still fit on a narrow terminal.
+    """
+    return max(22, min(36, round(W * 0.20)))
+
+
+def source_color(source):
+    """One color key per source: microwave body == cable == outlet entry."""
+    return SOURCE_COLORS.get(source, "mw_white")
 
 
 class _Canvas:
@@ -641,6 +649,21 @@ def _panel_entry(width, prefix_len, title, kw):
     return title, pad, kw_field
 
 
+def _group_hot(state, group):
+    """True when this group's marginal draw is over the alarm threshold."""
+    return state.get(group, {}).get("kw_marginal", 0) > HOT_KW
+
+
+def _entry_color(card, lit):
+    """Outlet-row color = the exact key its microwaves are painted with.
+
+    An entry is 'lit' when its group still has a microwave on the floor
+    (or state says it is running); lit rows use the source color so entry
+    == body == cable.  Truly idle rows keep the old dim treatment.
+    """
+    return source_color(card["source"]) if lit else "dim"
+
+
 def _agent_card(ag, children=None):
     """Normalize one poller.agents entry (agent or subagent) for drawing."""
     return {
@@ -728,7 +751,9 @@ def _outlet_rows(state, agents, separators=True):
     return rows
 
 
-def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents=None):
+def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents=None,
+                      box_groups=()):
+    box_groups = set(box_groups)
     # Floor line under the outlet panel.
     for x in range(panel_x, canvas.W):
         canvas.put(x, floor_y, "═", "floor")
@@ -755,6 +780,8 @@ def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents=None):
         rows = _outlet_rows(state, agents, separators=False)
 
     socket_of = {}
+    last_entry = None
+    overflow = False
     for idx, spec in enumerate(rows):
         kind = spec["kind"]
         if kind == "blurb":
@@ -763,43 +790,72 @@ def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents=None):
             indent = spec["indent"]
             canvas.put_text(x0, row, " " * indent
                             + _clip(spec["text"], width - indent), "dim")
+            row += 1
+            continue
+        if row >= limit:
+            overflow = True
+            # Groups past the fold still get an anchor so their
+            # microwaves keep a cable instead of floating loose.
+            for rest in rows[idx:]:
+                if "group" in rest and rest["group"] not in socket_of:
+                    socket_of[rest["group"]] = (panel_x, limit)
+                    overflow = True
+            break
+        if kind == "sep":
+            dots = " ".join("·" for _ in range(max(1, (width + 1) // 2)))
+            canvas.put_text(x0, row, dots, "panel")
         else:
-            if row >= limit:
-                canvas.put_text(x0, limit, "…", "panel")
-                # Groups past the fold still get an anchor so their
-                # microwaves keep a cable instead of floating loose.
-                for rest in rows[idx:]:
-                    if "group" in rest:
-                        socket_of.setdefault(rest["group"], (panel_x, limit))
-                break
-            if kind == "sep":
-                dots = " ".join("·" for _ in range(max(1, (width + 1) // 2)))
-                canvas.put_text(x0, row, dots, "panel")
-            else:
-                card = spec["card"]
-                color = SOCKET_COLORS.get(card["source"], "socket")
-                if not card["active"]:
-                    color = "dim"
-                if kind == "agent":
-                    icon_x, prefix_len = x0, 1
-                else:                            # child: recliner branch
-                    canvas.put_text(x0, row, " └ ", "panel")
-                    icon_x = x0 + 3
-                    prefix_len = 4
-                canvas.put_text(icon_x, row, "⚡", color)
-                title, pad, kw_field = _panel_entry(
-                    width, prefix_len, card["title"], card["kw"])
-                canvas.put_text(icon_x + 1, row, title + pad + kw_field, color)
-                socket_of.setdefault(spec["group"], (panel_x, row))
+            card = spec["card"]
+            group = spec["group"]
+            lit = (group in box_groups
+                   or card["active"]
+                   or state.get(group, {}).get("microwaves", 0) > 0)
+            color = _entry_color(card, lit)
+            if kind == "agent":
+                icon_x, prefix_len = x0, 1
+            else:                            # child: recliner branch
+                canvas.put_text(x0, row, " └ ", color)
+                icon_x = x0 + 3
+                prefix_len = 4
+            canvas.put_text(icon_x, row, "⚡", color)
+            text_x = icon_x + 1
+            title, pad, kw_field = _panel_entry(
+                width, prefix_len, card["title"], card["kw"])
+            canvas.put_text(text_x, row, title + pad, color)
+            # Fixed-width power column; a hot group keeps its source-colored
+            # row but flags the kW field red.
+            kw_field_x = text_x + width - prefix_len - len(kw_field)
+            canvas.put_text(kw_field_x, row, kw_field,
+                            "mw_hot" if card["kw"] > HOT_KW else color)
+            socket_of.setdefault(spec["group"], (panel_x, row))
+            last_entry = row
         row += 1
+
+    # A group that still has boxes but whose entry never made it onto the
+    # panel (state forgot it, or the fold cut it) gets an edge anchor anyway:
+    # its cable terminates on the rack instead of dangling into nothing.
+    if overflow:
+        canvas.put_text(x0, limit, "…", "panel")
+    fallback_row = limit if overflow else (last_entry if last_entry is not None else 4)
+    for group in box_groups:
+        socket_of.setdefault(group, (panel_x, fallback_row))
     return socket_of
 
 
 def _draw_cables(canvas, sim, socket_of, panel_x):
+    """Route one catenary per box from its right face to its group's row.
+
+    Two passes: all transit cells first, then the terminal cell against the
+    panel border.  Without that ordering a cable that has to climb to a high
+    row would paint *through* lower rows and overwrite the last cell of a
+    cable that belongs there, breaking the color/row correspondence.
+    """
+    ends = []
     for b in sim.boxes:
         sock = socket_of.get(b.group)
         if not sock:
             continue
+        color = source_color(b.group[0])
         x0, y0 = b.x + BOX_W - 1, b.y + 1.6
         x1, y1 = sock[0] - 1, sock[1]
         if y0 < 0:
@@ -815,8 +871,8 @@ def _draw_cables(canvas, sim, socket_of, panel_x):
             pts.append((px, py))
         for k in range(len(pts) - 1):
             (ax, ay), (bx2, by2) = pts[k], pts[k + 1]
-            if bx2 >= panel_x or bx2 < 0:
-                continue
+            if bx2 >= panel_x - 1 or bx2 < 0:
+                continue                    # edge column is terminal-only
             dxs, dys = bx2 - ax, by2 - ay
             if abs(dys) > 2.2 * abs(dxs) + 0.4:
                 ch = "│"
@@ -826,7 +882,10 @@ def _draw_cables(canvas, sim, socket_of, panel_x):
                 ch = "/"
             else:
                 ch = "─"
-            canvas.put(bx2, by2, ch, "cable")
+            canvas.put(bx2, by2, ch, color)
+        ends.append((panel_x - 1, y1, "─", color))
+    for x, y, ch, color in ends:
+        canvas.put(x, y, ch, color)
 
 
 def _draw_box_snow(canvas, b, bx, by):
@@ -844,8 +903,11 @@ def _draw_box_snow(canvas, b, bx, by):
 def _draw_microwaves(canvas, sim, state):
     for b in sim.boxes:
         bx, by = int(round(b.x)), int(round(b.y))
-        hot = state.get(b.group, {}).get("kw_marginal", 0) > 2.0
-        color = "mw_hot" if hot else SOURCE_COLORS.get(b.group[0], "mw_white")
+        hot = _group_hot(state, b.group)
+        # Alarm wins: a hot box is red regardless of its source color, while
+        # its cable and outlet row stay in source color so you can still
+        # match them up.
+        color = "mw_hot" if hot else source_color(b.group[0])
         running = state.get(b.group, {}).get("microwaves", 0) > 0
         plate = PLATES[int(b.t * 5) % 4] if running else "·"
         for r, line in enumerate(MW_ART):
@@ -885,7 +947,7 @@ def _draw_header(canvas, state):
 def render_grid(W, H, sim, state, snow_hl_map=None, agents=None):
     canvas = _Canvas(W, H)
     floor_y = min(sim.floor_y, H - 2)
-    panel_w = min(30, max(18, W // 4))
+    panel_w = panel_width(W)
     panel_x = W - panel_w
 
     sim._ensure_scenery(W, H, floor_y, panel_x)
@@ -894,7 +956,9 @@ def render_grid(W, H, sim, state, snow_hl_map=None, agents=None):
     _draw_trees(canvas, sim, floor_y, panel_x)
     _draw_snowflakes(canvas, sim, floor_y, panel_x, snow_hl_map)
     _draw_ground_snow(canvas, sim, floor_y, panel_x, snow_hl_map)
-    socket_of = _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents)
+    box_groups = {b.group for b in sim.boxes}
+    socket_of = _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w,
+                                  agents, box_groups)
     _draw_cables(canvas, sim, socket_of, panel_x)
     _draw_microwaves(canvas, sim, state)
     _draw_particles(canvas, sim)
@@ -1016,7 +1080,7 @@ def curses_main(stdscr, sim, poller):
             events, state = poller.poll()
             sim.apply(events, state)
             last_poll = now
-        sim.play_w = max(20, W - 1 - min(30, max(18, W // 4)))
+        sim.play_w = max(20, W - 1 - panel_width(W))
         sim.floor_y = H - 2
         sim.step(0.05)
         grid = render_grid(W, H, sim, poller.state, snow_hl_map,
@@ -1087,10 +1151,104 @@ def selftest_agents(state):
     return agents
 
 
+def panel_report(W, H, state, agents, sim):
+    """Independent audit: every boxed group's cable lands on its own row.
+
+    Two checks per group that has microwaves on the floor:
+      1. `socket_of[group]` must equal the row where the row *plan* puts that
+         group's own head/child entry (re-derived here, not read back from
+         the renderer), and that row must show its title, not a blurb.
+      2. On a scratch canvas holding only the rack + cables, the entry icon
+         and the cable cell at the panel edge must both carry the group's
+         source color (never `cable`, never another source's color).
+    Returns (report_lines, problems); problems == [] means all clean.
+    """
+    floor_y = min(sim.floor_y, H - 2)
+    pw = panel_width(W)
+    px = W - pw
+    x0 = px + 1
+    groups = sorted({b.group for b in sim.boxes}, key=str)
+
+    # --- 1. row plan, walked independently of the drawing code ------------
+    plan = _outlet_rows(state, agents)
+    limit = floor_y - 2
+    if limit >= 4 and len(plan) > limit - 4:
+        plan = _outlet_rows(state, agents, separators=False)
+    expected, titles, kinds, row = {}, {}, {}, 4
+    for idx, spec in enumerate(plan):
+        if spec["kind"] == "blurb":
+            row += 1
+            continue
+        if row >= limit:
+            for rest in plan[idx:]:
+                if "group" in rest:
+                    expected.setdefault(rest["group"], limit)
+            break
+        if spec["kind"] != "sep":
+            expected.setdefault(spec["group"], row)
+            titles.setdefault(spec["group"], spec["card"]["title"])
+            kinds.setdefault(spec["group"], spec["kind"])
+        row += 1
+
+    canvas = _Canvas(W, H)
+    socket_of = _draw_outlet_rack(canvas, state, floor_y, px, pw, agents,
+                                  set(groups))
+    _draw_cables(canvas, sim, socket_of, px)
+
+    lines, problems = [], []
+    for group in groups:
+        ax, ay = socket_of[group]
+        want = source_color(group[0])
+        hot = _group_hot(state, group)
+        body_col = "mw_hot" if hot else want
+        row_cells = [canvas.get(x, ay) for x in range(x0, W - 1)]
+        text = "".join(ch for ch, _ in row_cells).rstrip()
+        icons = [i for i, (ch, _) in enumerate(row_cells) if ch == "⚡"]
+        entry_col = row_cells[icons[0]][1] if icons else None
+        cable_col = canvas.get(px - 1, ay)[1]
+        cable_cells = sum(1 for x in range(px) if canvas.get(x, ay)[1] == want)
+        # A box still falling in from above the viewport has no cable yet
+        # (the renderer skips y0 < 0); only demand a terminal when one of
+        # the group's boxes is actually on screen.
+        on_screen = any(b.group == group and b.y + 1.6 >= 0 for b in sim.boxes)
+
+        if expected.get(group) != ay:
+            problems.append("%s: anchor row %s != planned entry row %s"
+                            % (group, ay, expected.get(group)))
+        if not icons:
+            problems.append("%s: row %d has no entry icon (edge/fold anchor)"
+                            % (group, ay))
+        else:
+            # Independently re-derive the ellipsised title for that row and
+            # require the row to carry those exact cells after its ⚡.
+            title = titles.get(group) or ""
+            prefix_len = 1 if kinds.get(group) == "agent" else 4
+            room = (pw - 2) - prefix_len - 6          # 6 = len("%4.1fkW")
+            shown = _clip(title, max(0, room - 1))
+            entry_text = "".join(ch for ch, _ in row_cells[icons[0] + 1:])
+            if not entry_text.startswith(shown):
+                problems.append("%s: row %d entry %r, expected title %r"
+                                % (group, ay, entry_text.strip()[:28], shown))
+        if entry_col != want:
+            problems.append("%s: entry color %r != body color %r"
+                            % (group, entry_col, want))
+        if on_screen and (cable_col != want or not cable_cells):
+            problems.append("%s: cable color %r at panel edge (want %r, "
+                            "%d cells on row)" % (group, cable_col, want,
+                                                  cable_cells))
+        lines.append(
+            "  %-50s row %2d  body=%-9s entry=%-9s cable=%-9s %-3s | %s"
+            % ("%s/%s" % (group[0], short_model(group[1])), ay, body_col,
+               entry_col, cable_col if on_screen else "(off-screen)",
+               "HOT" if hot else "", text.strip()))
+    return lines, problems
+
+
 def selftest(args):
     """Scripted drama rendered as plain text frames — no DB, no TTY needed."""
+    random.seed(20251221)      # deterministic frames: the audit must be stable
     W, H = 120, 30
-    panel_w = min(30, max(18, W // 4))
+    panel_w = panel_width(W)
     sim = Sim(W - 1 - panel_w, H - 2)
     power = PowerModel(args.config)
     fp = FakePoller()
@@ -1129,10 +1287,13 @@ def selftest(args):
     fp.add(12.0, *frame(0.4, True, 0, False, 0.2, True, 0, False,
                         [("poof", kimi), ("poof", qwen)]))
     fp.add(15.0, *frame(0.1, True, 0, False, 0, False, 0, False))
+    # Hot case: a *top-level* agent over the 2 kW alarm line. Its microwave
+    # body must go red while its outlet row and cable stay mattermost-yellow.
+    fp.add(19.0, *frame(2.6, True, 0, False, 0.3, True, 0, False))
 
     t, dt = 0.0, 0.05
-    frames = []
-    for ti in (2.0, 5.0, 9.5, 12.0, 15.0, 18.0):
+    frames, audits, problems = [], [], []
+    for ti in (2.0, 5.0, 9.5, 12.0, 15.0, 21.0):
         while t < ti:
             events, state = fp.poll(t)
             sim.apply(events, state)
@@ -1141,7 +1302,37 @@ def selftest(args):
         grid = render_grid(W, H, sim, fp.state, None, selftest_agents(fp.state))
         frames.append("── t=%.1fs ──\n" % t + "\n".join(
             "".join(c for c, _ in row).rstrip() for row in grid))
+        lines, probs = panel_report(W, H, fp.state, selftest_agents(fp.state),
+                                   sim)
+        audits.append("── t=%.1fs outlets (panel_w=%d @ %d cols = %d%%) ──\n%s"
+                      % (t, panel_w, W, round(100.0 * panel_w / W),
+                         "\n".join(lines)))
+        problems.extend("t=%.1fs %s" % (t, p) for p in probs)
+        # Color dump of the panel rows themselves: runs of "color:text".
+        dump = []
+        for y in range(2, min(H - 1, min(sim.floor_y, H - 2) - 1)):
+            row = grid[y][W - panel_w:]
+            runs, cur, curc = [], "", None
+            for ch, col in row:
+                if col != curc:
+                    if cur:
+                        runs.append("%s:%r" % (curc, cur))
+                    cur, curc = ch, col
+                else:
+                    cur += ch
+            if cur:
+                runs.append("%s:%r" % (curc, cur))
+            dump.append("  y=%2d  " % y + "  ".join(runs))
+        audits.append("── t=%.1fs panel colors ──\n%s" % (t, "\n".join(dump)))
+
     print("\n\n".join(frames))
+    print("\n\n".join(audits))
+    if problems:
+        print("\nCABLE/COLOR AUDIT FAILED:\n" + "\n".join(problems))
+        return 1
+    print("\nCABLE/COLOR AUDIT: all %d group(s) anchored on their own row"
+          % len({b.group for b in sim.boxes}))
+    return 0
 
 
 if __name__ == "__main__":
@@ -1152,8 +1343,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
 
     if args.selftest:
-        selftest(args)
-        sys.exit(0)
+        sys.exit(selftest(args))
 
     power = PowerModel(args.config)
     poller = UsagePoller(args.db, power,
