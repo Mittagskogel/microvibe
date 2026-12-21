@@ -630,10 +630,11 @@ def _clip(s, n):
 def _panel_entry(width, prefix_len, title, kw):
     """Return (title, pad, kw_field) summing to exactly `width` cells.
 
-    The kW column is %4.1f plus a 'T' rate tag, flush against the right
-    border; the title eats whatever is left and is ellipsised when short.
+    The power column is %4.1f with an explicit 'kW' unit, flush against
+    the right border; the title eats whatever is left and is ellipsised
+    when short.
     """
-    kw_field = "%4.1fT" % kw
+    kw_field = "%4.1fkW" % kw
     room = width - prefix_len - len(kw_field)
     title = _clip(title, max(0, room - 1))       # keep >= 1 blank gap
     pad = " " * max(0, width - prefix_len - len(title) - len(kw_field))
@@ -739,6 +740,11 @@ def _draw_outlet_rack(canvas, state, floor_y, panel_x, panel_w, agents=None):
         canvas.put(panel_x, y, "║", "panel")
         canvas.put(canvas.W - 1, y, "║", "panel")
     canvas.put_text(panel_x + 2, 2, " OUTLETS ", "panel")
+    # Right-aligned unit hint for the power column.
+    hint = "kW"
+    hx = canvas.W - 1 - len(hint) - 1
+    if hx > panel_x + 11:
+        canvas.put_text(hx, 2, hint, "dim")
 
     x0 = panel_x + 1
     width = max(4, panel_w - 2)
