@@ -1,4 +1,4 @@
-# Microwave Farm ⚡☢
+# microvibe ⚡☢
 
 Quirky ASCII monitor for how much power your Hermes agents are consuming,
 measured in **running microwaves** (1 microwave ≈ 1 kW wall power ≈ 1

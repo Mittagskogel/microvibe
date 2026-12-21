@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Energy model for the Microwave Farm.
+"""Energy model for microvibe.
 
 Converts measured token throughput into GPU-equivalent load and watts:
 

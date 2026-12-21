@@ -1,4 +1,4 @@
-# Power-estimation constants for the Microwave Farm.
+# Power-estimation constants for microvibe.
 #
 # Hardware below is user-provided (2026-12-14):
 #   riken          GB200 NVL4 (4 GPUs/node), PUE ~2.0

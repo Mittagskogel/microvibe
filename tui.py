@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Microwave Farm — quirky ASCII power monitor for your Hermes agents.
+"""microwibe — a power monitor for your Hermes agents.
 
 Every running agent group gets microwaves (1 microwave ≈ 1 serving GPU ≈
 ~1 kW) that drop in from the top, bounce, stack, and dangle cables to an
@@ -929,7 +929,7 @@ def _draw_header(canvas, state):
     total_m = sum(st["kw_marginal"] for st in state.values())
     total_mw = sum(st["microwaves"] for st in state.values())
     n_agents = sum(1 for st in state.values() if st["microwaves"] > 0)
-    canvas.put_text(0, 0, "⚡ MICROWAVE FARM", "title")
+    canvas.put_text(0, 0, "⚡ MICROVIBE", "title")
     canvas.put_text(0, 1, " %4.1f kW reserved · %5.2f kW marginal · %2d microwaves · %d agent(s)"
                     % (total_r, total_m, total_mw, n_agents), "title2")
     provs = ", ".join(sorted({st["provider_label"].split(" (")[0]
@@ -1331,7 +1331,7 @@ def selftest(args):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="Microwave Farm — ASCII agent power monitor")
+    ap = argparse.ArgumentParser(description="microvibe — a power monitor for your Hermes agents")
     ap.add_argument("--db", default="~/.hermes/state.db")
     ap.add_argument("--config", default=None, help="models.yaml path")
     ap.add_argument("--selftest", action="store_true")
