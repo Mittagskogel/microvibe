@@ -18,14 +18,40 @@ opened display starts empty and fills as agents work.
 ## Watch it
 
 ```bash
-ssh mkzc
-python3 ~/.hermes/microwaves/tui.py        # q quits
-python3 ~/.hermes/microwaves/tui.py --selftest   # scripted demo, no DB
+git clone https://github.com/Mittagskogel/microvibe && cd microvibe
+python3 -m microvibe             # q quits
+python3 -m microvibe --selftest  # scripted demo, no DB
+```
+
+`python3 -m microvibe` reads `$HERMES_HOME/state.db` by default
+(`~/.hermes/state.db` when `HERMES_HOME` is unset); point it elsewhere with
+`--db PATH`, and swap the hardware constants with `--config path/to/models.yaml`.
+`--selftest` prints seeded, byte-identical plain-text frames and exits 0, so it
+works over `ssh -T` with no TTY and no database.
+
+## Install as a plugin
+
+```bash
+hermes plugins install Mittagskogel/microvibe
+```
+
+The repo root is the plugin directory: `plugin.yaml` (manifest v2, `kind:
+standalone`) plus `__init__.py`, whose `register()` is deliberately a no-op —
+this is tier 1, so microvibe declares no tools, hooks or middleware and adds
+nothing to the agent's context. Installing only puts the code where Hermes can
+find it; run the monitor itself with `python3 -m microvibe` from the checkout
+(or install the `microvibe/` package on your `PYTHONPATH`).
+
+Check it the way the plugin catalog does:
+
+```bash
+hermes plugins validate .
 ```
 
 ## How the power estimate works
 
-Data comes from Hermes' own bookkeeping in `~/.hermes/state.db`:
+Data comes from Hermes' own bookkeeping in `$HERMES_HOME/state.db`
+(`~/.hermes/state.db` by default):
 `session_model_usage` (token deltas per session/model, polled every 2 s)
 and `sessions.started_at/ended_at` (agent on/off events). Power state is
 keyed by `(agent_source, model)` pairs — `mattermost`, `subagent`, `cron`,
@@ -61,15 +87,20 @@ https://docs.cscs.ch/services/inference/api/
 
 ⚠ **Still placeholders:** model parameter counts (`params_b`/`active_b`),
 exact GPU TDP/bandwidth caps, swissai details, and the mfu_* utilization
-factors. Edit `~/.hermes/microwaves/models.yaml` as data lands — no code
-changes needed. Known blind spot: Honcho's memory traffic calls CSCS
+factors. Edit `microvibe/models.yaml` (or pass `--config`) as data lands — no
+code changes needed. Known blind spot: Honcho's memory traffic calls CSCS
 directly and never passes through `state.db`.
 
 ## Files
 
-| file         | role                                              |
-|--------------|---------------------------------------------------|
-| `tui.py`     | physics + curses rendering (`--selftest` mode)    |
-| `usage.py`   | read-only state.db polling → per-group power      |
-| `power.py`   | energy model (GPU-seconds, PUE, kW)               |
-| `models.yaml`| all editable hardware/model constants             |
+| file                     | role                                          |
+|--------------------------|-----------------------------------------------|
+| `plugin.yaml`            | Hermes plugin manifest (v2, `kind: standalone`)|
+| `__init__.py`            | plugin `register()` — a no-op at tier 1       |
+| `microvibe/__main__.py`  | `python3 -m microvibe` entry point            |
+| `microvibe/cli.py`       | argparse: `--db`, `--config`, `--selftest`    |
+| `microvibe/tui.py`       | physics + curses rendering (`--selftest` mode)|
+| `microvibe/usage.py`     | read-only state.db polling → per-group power  |
+| `microvibe/power.py`     | energy model (GPU-seconds, PUE, kW)           |
+| `microvibe/paths.py`     | `HERMES_HOME`-aware path helpers              |
+| `microvibe/models.yaml`  | all editable hardware/model constants         |

@@ -1,0 +1,21 @@
+name: microvibe
+label: microvibe
+kind: standalone
+version: "0.1.0"
+manifest_version: 2
+requires_hermes: ">=0.23.6"
+author: Mittagskogel
+homepage: https://github.com/Mittagskogel/microvibe
+description: >-
+  Quirky ASCII power monitor for Hermes agents, measured in running microwaves
+  (1 microwave ≈ 1 kW ≈ 1 serving GPU). Reads Hermes' own token bookkeeping in
+  state.db, converts each poll's deltas into GPU-seconds through models.yaml
+  hardware constants, and renders a box2D-lite winter scene: microwaves drop in
+  and bounce, stack, and dangle catenary cables to an outlet rack that lists one
+  line per working agent (with subagents nested under their parent), while idle
+  agents poof into particles. Ships a curses TUI run as `python3 -m microvibe`
+  plus a deterministic `--selftest` demo. Tier-1 standalone packaging: registers
+  no tools, hooks or middleware.
+python_dependencies: []
+provides_tools: []
+provides_hooks: []

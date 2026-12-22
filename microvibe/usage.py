@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Poll Hermes' state.db and convert usage deltas into per-group power.
 
 Groups are (agent_source, model) pairs, e.g. ('mattermost',
@@ -20,10 +19,11 @@ most-recently-active first, with its subagent sessions nested under
 'children'.  Both views come from the same polling passes.
 """
 import math
-import os
 import sqlite3
 import time
 from collections import defaultdict, deque
+
+from .paths import expand_path
 
 TITLE_MAX = 28   # chars of a session title shown on an outlet card
 BLURB_MAX = 42   # chars of last-activity text shown under it
@@ -32,7 +32,7 @@ BLURB_MAX = 42   # chars of last-activity text shown under it
 class UsagePoller:
     def __init__(self, db_path, power, window_s=20.0, idle_timeout_s=90.0,
                  history_s=86400.0, min_activity=0.02):
-        self.db_path = os.path.expanduser(db_path)
+        self.db_path = str(expand_path(db_path))
         self.power = power
         self.window_s = window_s
         self.idle_timeout_s = idle_timeout_s

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Energy model for microvibe.
 
 Converts measured token throughput into GPU-equivalent load and watts:
@@ -13,16 +12,16 @@ Converts measured token throughput into GPU-equivalent load and watts:
 
 All hardware numbers are placeholders in models.yaml until real data lands.
 """
-import os
+from pathlib import Path
 
 import yaml
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+MODELS_YAML = Path(__file__).parent / "models.yaml"
 
 
 class PowerModel:
     def __init__(self, path=None):
-        path = path or os.path.join(HERE, "models.yaml")
+        path = path or MODELS_YAML
         with open(path) as f:
             self.cfg = yaml.safe_load(f)
         self._rates = {}

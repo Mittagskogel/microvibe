@@ -1,31 +1,25 @@
-#!/usr/bin/env python3
 """microwibe — a power monitor for your Hermes agents.
 
 Every running agent group gets microwaves (1 microwave ≈ 1 serving GPU ≈
 ~1 kW) that drop in from the top, bounce, stack, and dangle cables to an
 outlet rack grouped by agent and model. Agents finishing = poof.
 
-Run:   python3 tui.py                 (reads ~/.hermes/state.db)
-       python3 tui.py --selftest      (scripted demo, no DB needed)
+Run:   python3 -m microvibe                (reads $HERMES_HOME/state.db)
+       python3 -m microvibe --selftest     (scripted demo, no DB needed)
 Quit:  q
 """
-import argparse
 import math
-import os
 import random
-import sys
 import time
 from collections import namedtuple
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
     import curses
 except ImportError:  # selftest on curses-less machines
     curses = None
 
-from power import PowerModel              # noqa: E402
-from usage import UsagePoller, FakePoller  # noqa: E402
+from .power import PowerModel
+from .usage import UsagePoller, FakePoller
 
 G = 34.0            # gravity, cells/s^2
 BOX_W, BOX_H = 14.0, 6.0
@@ -1328,21 +1322,3 @@ def selftest(args):
     print("\nCABLE/COLOR AUDIT: all %d group(s) anchored on their own row"
           % len({b.group for b in sim.boxes}))
     return 0
-
-
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description="microvibe — a power monitor for your Hermes agents")
-    ap.add_argument("--db", default="~/.hermes/state.db")
-    ap.add_argument("--config", default=None, help="models.yaml path")
-    ap.add_argument("--selftest", action="store_true")
-    args = ap.parse_args()
-
-    if args.selftest:
-        sys.exit(selftest(args))
-
-    power = PowerModel(args.config)
-    poller = UsagePoller(args.db, power,
-                         window_s=power.cfg.get("activity_window_s", 20.0),
-                         idle_timeout_s=power.cfg.get("idle_timeout_s", 90.0))
-    sim = Sim()
-    curses.wrapper(curses_main, sim, poller)
