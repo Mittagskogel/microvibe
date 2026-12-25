@@ -1030,22 +1030,7 @@ COLOR_MAP = {
 }
 
 
-class PrivateDisplay:
-    """Assign stable, run-local labels without changing poller data."""
-
-    def __init__(self):
-        self.labels = {}
-
-    def cards(self, agents):
-        result = []
-        for agent in agents:
-            number = self.labels.setdefault(agent["session_id"], len(self.labels) + 1)
-            result.append(dict(agent, title=f"Agent {number}", blurb="",
-                               children=self.cards(agent.get("children", ()))))
-        return result
-
-
-def curses_main(stdscr, sim, poller, privacy=False):
+def curses_main(stdscr, sim, poller):
     curses.curs_set(0)
     stdscr.nodelay(True)
     curses.start_color()
@@ -1073,8 +1058,6 @@ def curses_main(stdscr, sim, poller, privacy=False):
             pairs[name] = curses.color_pair(base_pair + idx)
         snow_hl_map = {"░": "snow_hl_far", "▒": "snow_hl_mid", "▓": "snow_hl_near"}
 
-    private = PrivateDisplay() if privacy else None
-    agents = None
     last_poll = 0.0
     while True:
         H, W = stdscr.getmaxyx()
@@ -1090,14 +1073,12 @@ def curses_main(stdscr, sim, poller, privacy=False):
         if now - last_poll >= 2.0:
             events, state = poller.poll()
             sim.apply(events, state)
-            agents = getattr(poller, "agents", None)
-            if private and agents:
-                agents = private.cards(agents)
             last_poll = now
         sim.play_w = max(20, W - 1 - panel_width(W))
         sim.floor_y = H - 2
         sim.step(0.05)
-        grid = render_grid(W, H, sim, poller.state, snow_hl_map, agents)
+        grid = render_grid(W, H, sim, poller.state, snow_hl_map,
+                           getattr(poller, "agents", None))
         stdscr.erase()
         for y, row in enumerate(grid):
             x = 0
@@ -1352,8 +1333,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="microvibe — a power monitor for your Hermes agents")
     ap.add_argument("--db", default="~/.hermes/state.db")
     ap.add_argument("--config", default=None, help="models.yaml path")
-    ap.add_argument("--privacy", action="store_true",
-                    help="hide session titles, identifiers and activity text")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
 
@@ -1365,4 +1344,4 @@ if __name__ == "__main__":
                          window_s=power.cfg.get("activity_window_s", 20.0),
                          idle_timeout_s=power.cfg.get("idle_timeout_s", 90.0))
     sim = Sim()
-    curses.wrapper(curses_main, sim, poller, args.privacy)
+    curses.wrapper(curses_main, sim, poller)
