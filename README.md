@@ -4,7 +4,7 @@ Quirky ASCII monitor for how much power your Hermes agents are consuming,
 measured in **running microwaves** (1 microwave ≈ 1 kW wall power ≈ 1
 serving GPU).
 
-<img width="2866" height="1691" alt="microvibe" src="https://github.com/user-attachments/assets/64982a35-8e98-4b2b-a6fe-65a272b28bfc" />
+<img width="2866" height="1691" alt="microvibe" src="microvibe.png" />
 
 Solid-body (box2D-lite) physics: microwaves drop in from the top when an
 agent's load spins up, bounce, stack, and dangle catenary cables to an
