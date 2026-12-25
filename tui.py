@@ -1062,14 +1062,15 @@ def curses_main(stdscr, sim, poller):
     last_poll = 0.0
     while True:
         H, W = stdscr.getmaxyx()
+        if stdscr.getch() == ord("q"):
+            return
         if W < 50 or H < 16:
             stdscr.erase()
-            stdscr.addstr(0, 0, "terminal too small (need ≥40x14)")
+            if W > 1 and H:
+                stdscr.addnstr(0, 0, "terminal too small (need 50x16)", W - 1)
             stdscr.refresh()
             time.sleep(0.5)
             continue
-        if stdscr.getch() == ord("q"):
-            return
         now = time.time()
         if now - last_poll >= 2.0:
             events, state = poller.poll()

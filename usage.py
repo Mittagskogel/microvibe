@@ -42,6 +42,8 @@ class UsagePoller:
         self.con = sqlite3.connect("file:%s?mode=ro" % self.db_path, uri=True)
         self.con.row_factory = sqlite3.Row
 
+        self.current_model = {}
+        self.started_at = None
         self.last_totals = {}          # (sid, model) -> (in,out,cr,rt)
         self.gpu_hist = defaultdict(deque)   # group -> [(ts, gpu_s)]
         self.gpu_hist_sid = defaultdict(deque)  # (sid, model) -> [(ts, gpu_s)]
@@ -87,11 +89,11 @@ class UsagePoller:
             sid_row[sid] = r
             if r["ended_at"] is None:
                 open_sids.add(sid)
-                open_by_group[(source, model)] += 1
             if source == "subagent":
                 child_sids.append(sid)
             else:
                 agent_sids.append(sid)
+        previous_sources = self.source_of
         self.source_of = sid_source
 
         # resolve every subagent to the top-level agent that owns it by
@@ -139,7 +141,13 @@ class UsagePoller:
                 prev = self.last_totals.get((sid, model))
                 self.last_totals[(sid, model)] = tuple(cur)
                 if prev is None:
-                    continue  # baseline only; historical tokens are not a burst
+                    # Never replay an old session entering the query window.
+                    # New models in a session already observed are live usage.
+                    if self.started_at is None or (
+                            sid not in previous_sources and
+                            (sid_row[sid]["started_at"] or 0) < self.started_at):
+                        continue
+                    prev = (0, 0, 0, 0)
                 d_in = max(0, cur[0] - prev[0])
                 d_out = max(0, cur[1] - prev[1])
                 d_cr = max(0, cur[2] - prev[2])
@@ -161,6 +169,21 @@ class UsagePoller:
         for dq in self.gpu_hist_sid.values():
             while dq and dq[0][0] < cutoff:
                 dq.popleft()
+
+        if self.started_at is None:
+            self.started_at = now
+
+        buckets = defaultdict(list)     # sid -> [(model, gpu_s in window)]
+        for (sid, model), dq in self.gpu_hist_sid.items():
+            tot = sum(g for _, g in dq)
+            if tot:
+                buckets[sid].append((model, tot))
+        # Match the session card's dominant model, including during idle grace.
+        for sid in open_sids:
+            if buckets.get(sid):
+                self.current_model[sid] = max(buckets[sid], key=lambda item: item[1])[0]
+            model = self.current_model.get(sid, session_model[sid])
+            open_by_group[(sid_source[sid], model)] += 1
 
         # 4. per-group state + events
         new_state = {}
@@ -194,12 +217,6 @@ class UsagePoller:
                 self.plugged[group] = True
         self.state = new_state
 
-        # 5. per-session detail for the outlet rack, from the same passes
-        buckets = defaultdict(list)     # sid -> [(model, gpu_s in window)]
-        for (sid, model), dq in self.gpu_hist_sid.items():
-            tot = sum(g for _, g in dq)
-            if tot:
-                buckets[sid].append((model, tot))
         self.agents = self._build_agents(
             agent_sids, child_sids, agent_of, sid_row, buckets, open_sids)
         return events, new_state
@@ -247,7 +264,7 @@ class UsagePoller:
         return {
             "session_id": sid,
             "source": source,
-            "model": top_model or r["model"] or "unknown",
+            "model": top_model or self.current_model.get(sid) or r["model"] or "unknown",
             "title": title[:TITLE_MAX],
             "blurb": blurb[:BLURB_MAX],
             "kw": kw,
@@ -272,7 +289,6 @@ class UsagePoller:
 
         agents = [self._session_card(sid, sid_row, buckets, open_sids)
                   for sid in agent_sids]
-        agents.sort(key=lambda c: fresh(c["session_id"]), reverse=True)
         by_sid = {c["session_id"]: c for c in agents}
 
         orphans = []
@@ -287,19 +303,11 @@ class UsagePoller:
             c["children"].sort(key=lambda ch: fresh(ch["session_id"]),
                                reverse=True)
 
-        # a subagent whose parent is missing or itself a subagent lands on
-        # the most recently active top-level agent
-        if orphans:
-            orphans.sort(key=lambda ch: fresh(ch["session_id"]), reverse=True)
-            if agents:
-                agents[0]["children"].extend(orphans)
-                agents[0]["children"].sort(
-                    key=lambda ch: fresh(ch["session_id"]), reverse=True)
-            else:
-                # no agent at all: surface the subagents as top-level entries
-                for ch in orphans:
-                    ch["children"] = []
-                agents.extend(orphans)
+        # Do not associate missing parents with unrelated sessions.
+        for child in orphans:
+            child["children"] = []
+        agents.extend(orphans)
+        agents.sort(key=lambda c: fresh(c["session_id"]), reverse=True)
         return agents
 
 
