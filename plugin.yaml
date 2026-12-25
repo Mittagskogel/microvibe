@@ -16,6 +16,6 @@ description: >-
   agents poof into particles. Ships a curses TUI run as `python3 -m microvibe`
   plus a deterministic `--selftest` demo. Tier-1 standalone packaging: registers
   no tools, hooks or middleware.
-python_dependencies: []
+python_dependencies: ["PyYAML>=6"]
 provides_tools: []
 provides_hooks: []
