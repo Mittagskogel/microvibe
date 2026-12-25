@@ -73,3 +73,11 @@ directly and never passes through `state.db`.
 | `usage.py`   | read-only state.db polling → per-group power      |
 | `power.py`   | energy model (GPU-seconds, PUE, kW)               |
 | `models.yaml`| all editable hardware/model constants             |
+
+## Sharing your screen
+
+Live mode can show recent session titles, session keys or IDs, and activity
+descriptions, including completed sessions. Run `python3 tui.py --privacy`
+to replace session labels with numbered agents and hide descriptions.
+Numbers last until you quit. Model names, activity and power may still be visible.
+Use `python3 tui.py --selftest` for a synthetic demo without reading the database.
