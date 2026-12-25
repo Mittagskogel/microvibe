@@ -17,10 +17,13 @@ opened display starts empty and fills as agents work.
 
 ## Watch it
 
+From the repository root, install PyYAML in your Python environment and run the monitor.
+
+
 ```bash
-ssh mkzc
-python3 ~/.hermes/microwaves/tui.py        # q quits
-python3 ~/.hermes/microwaves/tui.py --selftest   # scripted demo, no DB
+python3 -m pip install -r requirements.txt
+python3 tui.py        # q quits
+python3 tui.py --selftest   # scripted demo, no DB
 ```
 
 ## How the power estimate works
@@ -28,7 +31,7 @@ python3 ~/.hermes/microwaves/tui.py --selftest   # scripted demo, no DB
 Data comes from Hermes' own bookkeeping in `~/.hermes/state.db`:
 `session_model_usage` (token deltas per session/model, polled every 2 s)
 and `sessions.started_at/ended_at` (agent on/off events). Power state is
-keyed by `(agent_source, model)` pairs — `mattermost`, `subagent`, `cron`,
+keyed by `(agent_source, model)` pairs — `cli`, `subagent`, `cron`,
 … — while the outlet rack is laid out from the poller's `agents` list
 (one card per live session, subagents nested under their parent).
 
@@ -61,9 +64,8 @@ https://docs.cscs.ch/services/inference/api/
 
 ⚠ **Still placeholders:** model parameter counts (`params_b`/`active_b`),
 exact GPU TDP/bandwidth caps, swissai details, and the mfu_* utilization
-factors. Edit `~/.hermes/microwaves/models.yaml` as data lands — no code
-changes needed. Known blind spot: Honcho's memory traffic calls CSCS
-directly and never passes through `state.db`.
+factors. Edit `models.yaml` as data lands — no code
+changes needed. Only usage recorded in `state.db` contributes to the estimate.
 
 ## Files
 

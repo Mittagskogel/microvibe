@@ -2,3 +2,25 @@ __pycache__/
 *.pyc
 *.egg-info/
 .venv/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.tokens
+.hermes/
+
+# Local data and SQLite sidecars
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+
+# Python tooling
+.pytest_cache/
+.ruff_cache/
+build/
+dist/

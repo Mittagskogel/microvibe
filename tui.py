@@ -433,7 +433,7 @@ class Sim:
 # ----------------------------------------------------------------- rendering
 
 SOURCE_COLORS = {
-    "mattermost": "mw_yellow",
+    "cli": "mw_yellow",
     "subagent":   "mw_cyan",
     "cron":       "mw_green",
     "compute":    "mw_magenta",
@@ -999,7 +999,6 @@ COLOR_MAP = {
     "floor": _color_spec("GREEN", 2, True),
     "panel": _color_spec("BLUE", 4, True),
     "socket": _color_spec("YELLOW", 3, True),
-    "socket_mm": _color_spec("YELLOW", 3, True),
     "socket_sa": _color_spec("CYAN", 6, True),
     "socket_cr": _color_spec("GREEN", 2, True),
     "socket_co": _color_spec("MAGENTA", 5, True),
@@ -1105,8 +1104,8 @@ SelftestState = namedtuple("SelftestState", (
 
 # Panel copy for the fake poller.agents tree (titles <=28ch, blurbs <=42ch).
 AGENT_TEXT = {
-    ("mattermost", "RCP-AIaaS/zai-org/GLM-5.3-Flash"):
-        ("mittkog · #power", "drafting the weekly power digest"),
+    ("cli", "RCP-AIaaS/zai-org/GLM-5.3-Flash"):
+        ("Power report", "drafting the weekly power digest"),
     ("cron", "RCP-AIaaS/zai-org/GLM-5.2"):
         ("arxiv sweep nightly", "scanning 42 papers for the digest"),
     ("subagent", "RCP-AIaaS/moonshotai/Kimi-K3.1-Pro"):
@@ -1247,7 +1246,7 @@ def selftest(args):
     sim = Sim(W - 1 - panel_w, H - 2)
     power = PowerModel(args.config)
     fp = FakePoller()
-    glm = ("mattermost", "RCP-AIaaS/zai-org/GLM-5.3-Flash")
+    glm = ("cli", "RCP-AIaaS/zai-org/GLM-5.3-Flash")
     kimi = ("subagent", "RCP-AIaaS/moonshotai/Kimi-K3.1-Pro")
     sweep = ("cron", "RCP-AIaaS/zai-org/GLM-5.2")
     qwen = ("subagent", "RCP-AIaaS/Qwen/Qwen3.6-35B-A3B")
@@ -1270,7 +1269,7 @@ def selftest(args):
     def frame(g_u, g_a, k_u, k_a, s_u, s_a, q_u, q_a, evs=()):
         return list(evs), {
             glm: mk(g_u, 1, g_a),
-            kimi: mk(k_u, 1, k_a, "mattermost"),
+            kimi: mk(k_u, 1, k_a, "cli"),
             sweep: mk(s_u, 1, s_a),
             qwen: mk(q_u, 1, q_a, "cron"),
         }
@@ -1283,7 +1282,7 @@ def selftest(args):
                         [("poof", kimi), ("poof", qwen)]))
     fp.add(15.0, *frame(0.1, True, 0, False, 0, False, 0, False))
     # Hot case: a *top-level* agent over the 2 kW alarm line. Its microwave
-    # body must go red while its outlet row and cable stay mattermost-yellow.
+    # body must go red while its outlet row and cable stay cli-yellow.
     fp.add(19.0, *frame(2.6, True, 0, False, 0.3, True, 0, False))
 
     t, dt = 0.0, 0.05

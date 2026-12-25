@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Poll Hermes' state.db and convert usage deltas into per-group power.
 
-Groups are (agent_source, model) pairs, e.g. ('mattermost',
+Groups are (agent_source, model) pairs, e.g. ('cli',
 'RCP-AIaaS/zai-org/GLM-5.3-Flash') or ('subagent',
 'RCP-AIaaS/moonshotai/Kimi-K3.1-Pro').
 
