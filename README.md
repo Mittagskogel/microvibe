@@ -19,6 +19,7 @@ opened display starts empty and fills as agents work.
 
 ```bash
 git clone https://github.com/Mittagskogel/microvibe && cd microvibe
+python3 -m pip install -r requirements.txt
 python3 -m microvibe             # q quits
 python3 -m microvibe --selftest  # scripted demo, no DB
 ```
@@ -54,7 +55,7 @@ Data comes from Hermes' own bookkeeping in `$HERMES_HOME/state.db`
 (`~/.hermes/state.db` by default):
 `session_model_usage` (token deltas per session/model, polled every 2 s)
 and `sessions.started_at/ended_at` (agent on/off events). Power state is
-keyed by `(agent_source, model)` pairs — `mattermost`, `subagent`, `cron`,
+keyed by `(agent_source, model)` pairs — `cli`, `subagent`, `cron`,
 … — while the outlet rack is laid out from the poller's `agents` list
 (one card per live session, subagents nested under their parent).
 
@@ -88,8 +89,7 @@ https://docs.cscs.ch/services/inference/api/
 ⚠ **Still placeholders:** model parameter counts (`params_b`/`active_b`),
 exact GPU TDP/bandwidth caps, swissai details, and the mfu_* utilization
 factors. Edit `microvibe/models.yaml` (or pass `--config`) as data lands — no
-code changes needed. Known blind spot: Honcho's memory traffic calls CSCS
-directly and never passes through `state.db`.
+code changes needed. Only usage recorded in `state.db` contributes to the estimate.
 
 ## Files
 
@@ -104,3 +104,11 @@ directly and never passes through `state.db`.
 | `microvibe/power.py`     | energy model (GPU-seconds, PUE, kW)           |
 | `microvibe/paths.py`     | `HERMES_HOME`-aware path helpers              |
 | `microvibe/models.yaml`  | all editable hardware/model constants         |
+
+## Sharing your screen
+
+Live mode can show recent session titles, session keys or IDs, and activity
+descriptions, including completed sessions. Run `python3 -m microvibe --privacy`
+to replace session labels with numbered agents and hide descriptions.
+Numbers last until you quit. Model names, activity and power may still be visible.
+Use `python3 -m microvibe --selftest` for a synthetic demo without reading the database.
